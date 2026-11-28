@@ -1981,7 +1981,7 @@ fn generate_component_pieces(
                                 if subtree_is_static(module, fb) {
                                     continue;
                                 }
-                                let binds = fill_text_binds(module, fb);
+                                let binds = fill_deliver_binds(module, fb);
                                 if binds.is_empty() {
                                     continue;
                                 }
@@ -1990,12 +1990,33 @@ fn generate_component_pieces(
                                     Span::call_site(),
                                 );
                                 let mut items = Vec::new();
-                                for (_, is_str, expr) in &binds {
+                                for (_, bind, expr) in &binds {
                                     let raw = gen_expr(module, *expr)?;
-                                    items.push(if *is_str {
-                                        quote! { ::lig_runtime::FillVal::Str(::alloc::string::String::from(#raw)) }
+                                    // The Str spellings follow the §7.6
+                                    // pre-clone discipline: a string literal
+                                    // interns (`String::from`), everything
+                                    // else clones (state reads must not move
+                                    // out of the reaction surface).
+                                    let delivered_str = if matches!(
+                                        module.exprs.get(*expr),
+                                        lig_ir::expr::Expr::Lit(lig_ir::expr::Lit::Str(_))
+                                    ) {
+                                        quote! { ::alloc::string::String::from(#raw) }
                                     } else {
-                                        quote! { ::lig_runtime::FillVal::Int(#raw) }
+                                        quote! { (#raw).clone() }
+                                    };
+                                    items.push(match bind {
+                                        FillBind::Text { is_str: true }
+                                        | FillBind::Attr { is_str: true, .. }
+                                        | FillBind::Class => quote! {
+                                            ::lig_runtime::FillVal::Str(#delivered_str)
+                                        },
+                                        FillBind::Text { is_str: false } => {
+                                            quote! { ::lig_runtime::FillVal::Int(#raw) }
+                                        }
+                                        FillBind::Attr { is_str: false, .. } => quote! {
+                                            ::lig_runtime::FillVal::Num((#raw) as f64)
+                                        },
                                     });
                                 }
                                 sets.push(quote! {
@@ -3133,19 +3154,23 @@ fn subtree_is_static(module: &ViewModule, frag_id: FragmentId) -> bool {
     frag.dynamics.is_empty() && frag.children.iter().all(|&c| subtree_is_static(module, c))
 }
 
-/// Whether a fragment subtree's only dynamics are text binds (ADR-0045, the
-/// reactive branch-fill admission): the state-carrying protocol delivers
-/// each bind's evaluated value to the callback, so text binds ride it —
-/// events, refs and attribute/class/style binds (anything the callback
-/// cannot apply from a delivered value) keep the fail-closed denial.
+/// Whether a fragment subtree's only dynamics are binds the delivered-value
+/// channel carries (ADR-0045, the reactive branch-fill admission; grown by
+/// the attribute lift, ADR-0046, and the class lift, ADR-0047): text binds,
+/// dynamic attributes and dynamic classes — all are "parent evaluates, the
+/// value crosses as data" shapes the callback applies from a delivered
+/// [`FillVal`]. Events, refs and style binds (anything the callback cannot
+/// apply from a delivered value) keep the fail-closed denial.
 fn subtree_binds_only(module: &ViewModule, frag_id: FragmentId) -> bool {
     let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
         return false;
     };
-    frag.dynamics
-        .iter()
-        .all(|d| matches!(d.kind, DynamicKind::Text))
-        && frag.children.iter().all(|&c| subtree_binds_only(module, c))
+    frag.dynamics.iter().all(|d| {
+        matches!(
+            d.kind,
+            DynamicKind::Text | DynamicKind::Attr { .. } | DynamicKind::Class
+        )
+    }) && frag.children.iter().all(|&c| subtree_binds_only(module, c))
 }
 
 /// The generated value-mirror field for one branch-internal outlet
@@ -3159,33 +3184,66 @@ fn fill_vals_field_name(outlet: &BranchOutlet) -> String {
     )
 }
 
-/// The text binds of a fill subtree, in delivery order: a pre-order walk of
-/// the fragment tree, each Text dynamic as `(hole index, is-string, expr)`.
-/// Both ends of the values channel derive their layout from this one walk —
-/// the parent's delivery vec and the callback's application arms cannot
-/// disagree.
-fn fill_text_binds(module: &ViewModule, frag_id: FragmentId) -> Vec<(usize, bool, ExprId)> {
+/// One delivered bind of a fill subtree (ADR-0045; grown by the attribute
+/// lift, ADR-0046): the kind decides both the parent's delivery spelling and
+/// the generated callback's application arm.
+#[derive(Debug, Clone, Copy)]
+enum FillBind {
+    /// A text bind: the value writes the hole's text.
+    Text {
+        /// Whether the bind evaluates to a string (else the integer
+        /// spelling, `format_i64`).
+        is_str: bool,
+    },
+    /// A dynamic attribute (the attribute lift, ADR-0046): the value writes
+    /// the attribute under its key on the hole.
+    Attr {
+        /// The attribute name (the strings table id).
+        key: StrId,
+        /// Whether the bind evaluates to a string (else the numeric
+        /// spelling, `AttrVal::Num` — the element-attr run arm's kind).
+        is_str: bool,
+    },
+    /// A dynamic class (the class lift, ADR-0047): the value writes the
+    /// hole's class name.
+    Class,
+}
+
+/// The delivered binds of a fill subtree, in delivery order: a pre-order walk
+/// of the fragment tree, each text, attribute or class dynamic as
+/// `(hole index, bind kind, expr)`. Both ends of the values channel derive
+/// their layout from this one walk — the parent's delivery vec and the
+/// callback's application arms cannot disagree.
+fn fill_deliver_binds(module: &ViewModule, frag_id: FragmentId) -> Vec<(usize, FillBind, ExprId)> {
     let mut out = Vec::new();
-    fill_text_binds_into(module, frag_id, &mut out);
+    fill_deliver_binds_into(module, frag_id, &mut out);
     out
 }
 
-fn fill_text_binds_into(
+fn fill_deliver_binds_into(
     module: &ViewModule,
     frag_id: FragmentId,
-    out: &mut Vec<(usize, bool, ExprId)>,
+    out: &mut Vec<(usize, FillBind, ExprId)>,
 ) {
     let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
         return;
     };
     for (di, d) in frag.dynamics.iter().enumerate() {
-        if let DynamicKind::Text = &d.kind {
-            let is_str = value_kind(module, module.exprs.get(d.expr)) == ValueKind::Str;
-            out.push((di, is_str, d.expr));
-        }
+        let bind = match &d.kind {
+            DynamicKind::Text => FillBind::Text {
+                is_str: value_kind(module, module.exprs.get(d.expr)) == ValueKind::Str,
+            },
+            DynamicKind::Attr { key } => FillBind::Attr {
+                key: *key,
+                is_str: value_kind(module, module.exprs.get(d.expr)) == ValueKind::Str,
+            },
+            DynamicKind::Class => FillBind::Class,
+            _ => continue,
+        };
+        out.push((di, bind, d.expr));
     }
     for &c in &frag.children {
-        fill_text_binds_into(module, c, out);
+        fill_deliver_binds_into(module, c, out);
     }
 }
 
@@ -3344,15 +3402,16 @@ fn child_props_arg(
         let branches = branch_ident(prefix, fb.get() as usize);
         let odi = outlet.outlet;
         // ADR-0045: the callback mounts the skeleton AND applies the
-        // delivered values — one arm per text bind of the fill subtree, in
-        // [`fill_text_binds`] order (the delivery vec's layout). The closure
+        // delivered values — one arm per delivered bind of the fill subtree,
+        // in [`fill_deliver_binds`] order (the delivery vec's layout; the
+        // attribute lift, ADR-0046, adds the `set_attr` arms). The closure
         // stays state-free: the values arrive in the slice, the holes and
         // templates are module-level statics.
-        let binds = fill_text_binds(module, *fb);
-        let applies = binds.iter().enumerate().map(|(k, (hole, is_str, _))| {
+        let binds = fill_deliver_binds(module, *fb);
+        let applies = binds.iter().enumerate().map(|(k, (hole, bind, _))| {
             let hole = *hole;
-            if *is_str {
-                quote! {
+            match bind {
+                FillBind::Text { is_str: true } => quote! {
                     if let ::core::option::Option::Some(
                         ::lig_runtime::FillVal::Str(s),
                     ) = vals.get(#k)
@@ -3361,9 +3420,8 @@ fn child_props_arg(
                             f.set_text(h, #hole, s);
                         }
                     }
-                }
-            } else {
-                quote! {
+                },
+                FillBind::Text { is_str: false } => quote! {
                     if let ::core::option::Option::Some(
                         ::lig_runtime::FillVal::Int(v),
                     ) = vals.get(#k)
@@ -3373,7 +3431,43 @@ fn child_props_arg(
                             f.set_text(h, #hole, ::lig_runtime::format_i64(&mut buf, *v));
                         }
                     }
+                },
+                FillBind::Attr { key, is_str: true } => {
+                    let key_lit = syn::LitStr::new(module.strings.get(*key), Span::call_site());
+                    quote! {
+                        if let ::core::option::Option::Some(
+                            ::lig_runtime::FillVal::Str(s),
+                        ) = vals.get(#k)
+                        {
+                            if let ::core::option::Option::Some(f) = b.slot_fill_mut(#odi) {
+                                f.set_attr(h, #hole, #key_lit, Some(::lig_runtime::AttrVal::Str(s)));
+                            }
+                        }
+                    }
                 }
+                FillBind::Attr { key, is_str: false } => {
+                    let key_lit = syn::LitStr::new(module.strings.get(*key), Span::call_site());
+                    quote! {
+                        if let ::core::option::Option::Some(
+                            ::lig_runtime::FillVal::Num(v),
+                        ) = vals.get(#k)
+                        {
+                            if let ::core::option::Option::Some(f) = b.slot_fill_mut(#odi) {
+                                f.set_attr(h, #hole, #key_lit, Some(::lig_runtime::AttrVal::Num(*v)));
+                            }
+                        }
+                    }
+                }
+                FillBind::Class => quote! {
+                    if let ::core::option::Option::Some(
+                        ::lig_runtime::FillVal::Str(s),
+                    ) = vals.get(#k)
+                    {
+                        if let ::core::option::Option::Some(f) = b.slot_fill_mut(#odi) {
+                            f.set_class(h, #hole, Some(s));
+                        }
+                    }
+                },
             }
         });
         if binds.is_empty() {
@@ -3577,7 +3671,7 @@ fn build_content_ctx(
                             "fill content for a child-side branch outlet carries reactions \
                              the protocol does not carry; the branch-fill callback mounts \
                              parent statics and applies delivered values only — parent-authored \
-                             events, refs and attribute/class/style binds keep the fail-closed \
+                             events, refs and style binds keep the fail-closed \
                              denial (the coordination carries no parent state)",
                         ));
                     }
