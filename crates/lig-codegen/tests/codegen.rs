@@ -900,6 +900,127 @@ export function Panel() {
 }
 
 #[test]
+fn child_branch_outlet_fills_coordinate_at_branch_mount() {
+    // M29 (the ADR-0024 §4 named follow-up; docs/m10/REPORT.md, "Known
+    // gaps": "cross-component branch-mount-time fill coordination is the
+    // follow-up mechanism"). A use-site fill for an outlet inside the
+    // CHILD's own Show branch no longer hits the unmatched-fill backstop:
+    // the parent's build registers the mount as a `BranchFill` callback on
+    // the child instance (parent statics, parent prefix — the callback
+    // carries no parent state), and the child's branch-mount arm invokes it
+    // in place of the outlet fallback. The plan's acceptance: the fill
+    // mounts AT BRANCH MOUNT, coordinated across the component boundary.
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  const [on, setOn] = createSignal(true);
+  return (
+    <Panel flag={on()} header={<b>filled</b>} />
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    // The parent registers the mount callback on the child instance: the
+    // `BranchFill` closure mounts the fill with Fill origin off the branch.
+    assert!(
+        text.contains("as ::lig_runtime::BranchFill"),
+        "the parent registers the branch-fill callback: {text}"
+    );
+    assert!(
+        text.contains("::lig_runtime::SlotOrigin::Fill"),
+        "the callback mounts the fill origin: {text}"
+    );
+    // The child's mounting arm invokes the registered callback in place of
+    // the fallback mount.
+    assert!(
+        text.contains("fill(h, b)"),
+        "the child arm invokes the fill callback: {text}"
+    );
+    // The fill statics ride the AUTHOR's prefix (parent-authored content);
+    // the fallback statics stay on the child's.
+    assert!(
+        text.contains("App_TPL_") && text.contains("Panel_TPL_"),
+        "fill statics parent-prefixed, fallback child-prefixed: {text}"
+    );
+}
+
+#[test]
+fn child_branch_outlet_fill_with_reactions_stays_denied() {
+    // M29 boundary: the coordination carries STATICS only — the callback
+    // runs in the child's mounting arm and cannot evaluate parent-authored
+    // binds, attach parent records, or capture parent refs (ADR-0024 §4:
+    // "the child cannot evaluate parent-authored binds or reach parent
+    // instance state"). A reactive fill keeps one precise denial; the
+    // boundary moves, it does not disappear.
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  const [on, setOn] = createSignal(true);
+  const [title, setTitle] = createSignal("live");
+  return (
+    <Panel flag={on()} header={<b>{title()}</b>} />
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_reactive.tsx").expect("lower");
+    let err = lig_codegen::generate_module(&module)
+        .expect_err("reactive fill content for a branch outlet stays denied");
+    assert!(
+        err.to_string()
+            .contains("the branch-mount callback mounts parent statics only"),
+        "the precise reason names the boundary: {err}"
+    );
+}
+
+#[test]
+fn unfilled_child_branch_outlets_keep_their_fallback() {
+    // M29 keeps the child-side fallback mount byte-for-behavior: a use site
+    // that does not fill the branch outlet registers no callback, and the
+    // child's arm mounts the outlet's own fallback exactly as M10 shipped.
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  const [on, setOn] = createSignal(true);
+  return (
+    <Panel flag={on()} />
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_unfilled.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    assert!(
+        !text.contains("as ::lig_runtime::BranchFill"),
+        "no callback registered without a fill: {text}"
+    );
+    assert!(
+        text.contains("::lig_runtime::SlotOrigin::Fallback") && text.contains("b.mount_slot("),
+        "the own-branch outlet still mounts its fallback: {text}"
+    );
+}
+
+#[test]
 fn list_body_slot_content_stays_scalar() {
     // M14 boundary: per-item slot content admits scalar binds only —
     // events/refs/structural content inside it keeps the codegen backstop
