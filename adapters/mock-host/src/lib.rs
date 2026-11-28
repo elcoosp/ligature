@@ -66,6 +66,13 @@ pub enum Commit {
         /// The props as (prop id, rendered value) pairs, commit order.
         props: Vec<(u32, String)>,
     },
+    /// `set_style_str` (ADR-0049, the whole-object style family).
+    SetStyleStr {
+        /// The node.
+        node: NodeId,
+        /// The whole style as CSS text.
+        css: String,
+    },
     /// `set_html` (tiered dynamic, §6.2).
     SetHtml {
         /// The node.
@@ -203,6 +210,16 @@ impl MockHost {
         })
     }
 
+    /// The latest whole style set on a node, as CSS text (the ADR-0049
+    /// whole-style delivery assertions read the delivered value back).
+    #[must_use]
+    pub fn style_str_of(&self, node: NodeId) -> Option<&str> {
+        self.commits.iter().rev().find_map(|c| match c {
+            Commit::SetStyleStr { node: n, css } if n == &node => Some(css.as_str()),
+            _ => None,
+        })
+    }
+
     /// The most recent SetText commit in the stream.
     #[must_use]
     pub fn last_text(&self) -> Option<&str> {
@@ -256,6 +273,7 @@ fn kind_name(c: &Commit) -> &'static str {
         Commit::SetClass { .. } => "SetClass",
         Commit::SetStyle { .. } => "SetStyle",
         Commit::SetStyleDyn { .. } => "SetStyleDyn",
+        Commit::SetStyleStr { .. } => "SetStyleStr",
         Commit::SetHtml { .. } => "SetHtml",
         Commit::Insert { .. } => "Insert",
         Commit::Remove { .. } => "Remove",
@@ -337,6 +355,13 @@ impl Host for MockHost {
                 .iter()
                 .map(|(id, v)| (*id, prop_to_string(v)))
                 .collect(),
+        });
+    }
+
+    fn set_style_str(&mut self, node: NodeId, css: &str) {
+        self.commits.push(Commit::SetStyleStr {
+            node,
+            css: css.to_string(),
         });
     }
 
