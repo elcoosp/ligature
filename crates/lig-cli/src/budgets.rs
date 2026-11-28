@@ -88,6 +88,9 @@ impl Host for CountingHost {
     fn set_style_dyn(&mut self, _node: NodeId, _props: &[(u32, PropVal<'_>)]) {
         self.commits += 1;
     }
+    fn set_style_str(&mut self, _node: NodeId, _css: &str) {
+        self.commits += 1;
+    }
     fn set_html(&mut self, _node: NodeId, _html: &str) {
         self.commits += 1;
     }
@@ -335,7 +338,8 @@ fn samples_for(name: &str) -> usize {
         | "codegen_branch_fill_reactive"
         | "codegen_branch_fill_attr"
         | "codegen_branch_fill_class"
-        | "codegen_branch_fill_style" => 40,
+        | "codegen_branch_fill_style"
+        | "codegen_branch_fill_whole_style" => 40,
         "runtime_instantiate"
         | "runtime_update_mask"
         | "runtime_mount_lifecycle"
@@ -473,6 +477,15 @@ fn branch_fill_class_source(root: &Path) -> String {
 /// parity harness share one source.
 fn branch_fill_style_source(root: &Path) -> String {
     let path = root.join("fixtures/conformance/branch-fill-style/input.solid.tsx");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// The whole-style branch-fill fixture (the M35 codegen bench's workload:
+/// the whole-style protocol's delivered-value prop-pass arm and the
+/// `set_style_str` application arm), read from the committed fixture so the
+/// gate and the parity harness share one source.
+fn branch_fill_whole_style_source(root: &Path) -> String {
+    let path = root.join("fixtures/conformance/branch-fill-whole-style/input.solid.tsx");
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
@@ -807,6 +820,15 @@ fn measure(name: &str, root: &Path) -> f64 {
                 black_box(u);
             })
         }
+        "codegen_branch_fill_whole_style" => {
+            let src = branch_fill_whole_style_source(root);
+            let m =
+                lig_parse_solid::lower_module(&src, "branch-fill-whole-style.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
         "codegen_for_composed_content" => {
             let src = for_composed_content_source(root);
             let m = lig_parse_solid::lower_module(&src, "for-composed-content.tsx").expect("lower");
@@ -963,6 +985,7 @@ const REGISTRY: &[&str] = &[
     "codegen_branch_fill_attr",
     "codegen_branch_fill_class",
     "codegen_branch_fill_style",
+    "codegen_branch_fill_whole_style",
     "session_compile_counter",
     "session_observe",
     "session_emit_mem",
@@ -1168,8 +1191,9 @@ mod tests {
         // adds codegen_branch_fill_reactive, the attribute lift adds
         // codegen_branch_fill_attr, the class lift adds
         // codegen_branch_fill_class, the style lift adds
-        // codegen_branch_fill_style), all named, no dupes.
-        assert_eq!(REGISTRY.len(), 39);
+        // codegen_branch_fill_style, the whole-style protocol adds
+        // codegen_branch_fill_whole_style), all named, no dupes.
+        assert_eq!(REGISTRY.len(), 40);
         let mut sorted: Vec<_> = REGISTRY.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
