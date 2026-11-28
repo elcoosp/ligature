@@ -35,7 +35,7 @@ leg's `setX` destructures because template assignments synthesize
 match the Solid leg's bindings (the names ride the canonical `strings`
 table).
 
-## Behavior fixtures (46)
+## Behavior fixtures (47)
 
 | Fixture | Behavior pinned |
 | --- | --- |
@@ -85,6 +85,7 @@ table).
 | `branch-fill-attr` | the attribute lift for branch-fill content (M32, ADR-0046): the same shape with `data-count={count()}`/`:data-count="count"` in the fill — the parent delivers the evaluated value as `FillVal::Num` through the same mirrors, the callback arm writes it under the bind's key (`set_attr`), re-delivery re-applies through the value tick, and the unfilled second use keeps the outlet's own fallback; class/style binds and events keep the precise denial |
 | `branch-fill-class` | the class lift for branch-fill content (M33, ADR-0047): the same shape with `class={cls()}`/`:class="cls"` in the fill — the parent delivers the evaluated name as `FillVal::Str` through the same mirrors, the callback arm writes it on the fill hole (`set_class`), re-delivery re-applies through the value tick, and the unfilled second use keeps the outlet's own fallback; style binds and events keep the precise denial |
 | `branch-fill-style` | the style lift for branch-fill content (M34, ADR-0048): the same shape with `style={{ color: color() }}`/`:style="{ color: color }"` in the fill — the parent delivers the evaluated value as `FillVal::Str` through the same mirrors, the callback arm writes it under the walk-derived prop id (`set_style_dyn`), re-delivery re-applies through the value tick, and the unfilled second use keeps the outlet's own fallback; whole-style binds and events keep the precise denial |
+| `branch-fill-whole-style` | the whole-style delivery protocol for branch-fill content (M35, ADR-0049): the same shape with `style={theme()}`/`:style="theme"` in the fill — one string-typed expression carrying the whole style — the parent delivers the style text as `FillVal::Str` through the same mirrors, the callback arm applies it wholesale (`set_style_str`), re-delivery re-applies through the value tick, and the unfilled second use keeps the outlet's own fallback; events keep the precise denial |
 
 ## Rules
 
