@@ -237,6 +237,21 @@ fn bench_codegen_for_event_cube(c: &mut Criterion) {
     });
 }
 
+/// Lower the reactive branch-fill fixture once (ADR-0045: the state-carrying
+/// protocol — the value-delivering prop-pass arm, the per-outlet mirrors,
+/// setter and value tick ride generate_module).
+fn bench_codegen_branch_fill_reactive(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/branch-fill-reactive/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "branch-fill-reactive.tsx").expect("fixture lowers");
+    c.bench_function("codegen/branch-fill-reactive", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("branch-fill-reactive codegens");
+        });
+    });
+}
+
 fn bench_codegen_branch_fill_child(c: &mut Criterion) {
     let src = include_str!("../../../fixtures/conformance/branch-fill-child/input.solid.tsx");
     let module =
@@ -266,6 +281,7 @@ criterion_group!(
     bench_codegen_for_event_item_branch,
     bench_codegen_for_event_nested,
     bench_codegen_for_event_cube,
-    bench_codegen_branch_fill_child
+    bench_codegen_branch_fill_child,
+    bench_codegen_branch_fill_reactive
 );
 criterion_main!(benches);
