@@ -627,13 +627,14 @@ fn generate_component_pieces(
         }
     }
 
-    // --- StyleProp prev slots (per-dynamic prev diff, §8.2/C5) ----------------------
+    // --- style prev slots (per-dynamic prev diff, §8.2/C5) ----------------------
     // Keyed per (fragment, dynamic) — two fragments in one tree may both
-    // carry a StyleProp at dynamic index 0 (root + branch; root + two fills),
-    // and one shared `p_0` field would collide (M7).
+    // carry a style dynamic (StyleProp or whole-style, ADR-0049) at dynamic
+    // index 0 (root + branch; root + two fills), and one shared `p_0` field
+    // would collide (M7).
     let mut prev_fields: Vec<proc_macro2::TokenStream> = Vec::new();
     let mut prev_inits: Vec<proc_macro2::TokenStream> = Vec::new();
-    for (frag_id, di) in collect_styleprop_dynamics(module, root) {
+    for (frag_id, di) in collect_style_prevdiff_dynamics(module, root) {
         let fname = syn::Ident::new(&format!("p_f{frag_id}_d{di}"), Span::call_site());
         prev_fields.push(quote! { #fname: ::alloc::string::String });
         prev_inits.push(quote! { #fname: ::alloc::string::String::new() });
@@ -1991,6 +1992,21 @@ fn generate_component_pieces(
                                 );
                                 let mut items = Vec::new();
                                 for (_, bind, expr) in &binds {
+                                    // The whole-style spelling applies CSS
+                                    // text (§8.1) — a bind whose value does
+                                    // not lower to a string keeps the precise
+                                    // denial (no numeric whole-style spelling
+                                    // exists to lift into, ADR-0049).
+                                    if matches!(bind, FillBind::Style)
+                                        && value_kind(module, module.exprs.get(*expr))
+                                            != ValueKind::Str
+                                    {
+                                        return Err(CodegenError::Unsupported(
+                                            "whole-style binds must lower to strings in v1 \
+                                             (format with a template literal) — the whole-style \
+                                             spelling applies CSS text",
+                                        ));
+                                    }
                                     let raw = gen_expr(module, *expr)?;
                                     // The Str spellings follow the §7.6
                                     // pre-clone discipline: a string literal
@@ -2009,7 +2025,8 @@ fn generate_component_pieces(
                                         FillBind::Text { is_str: true }
                                         | FillBind::Attr { is_str: true, .. }
                                         | FillBind::Class
-                                        | FillBind::StyleProp { .. } => quote! {
+                                        | FillBind::StyleProp { .. }
+                                        | FillBind::Style => quote! {
                                             ::lig_runtime::FillVal::Str(#delivered_str)
                                         },
                                         FillBind::Text { is_str: false } => {
@@ -2097,9 +2114,37 @@ fn generate_component_pieces(
                         // The parent mounts slot fills; the child reserves
                         // the hole (§7.4).
                     }
-                    DynamicKind::Children | DynamicKind::PropPass { .. } | DynamicKind::Style => {
+                    DynamicKind::Style => {
+                        // ADR-0049: the whole-object style family's spelling —
+                        // the bind's value IS the style text (§8.1: CSS values
+                        // are strings), prev-diffed (C5) and applied wholesale
+                        // (`set_style_str`, the spelling the whole-style fill
+                        // arm and the per-item bind commits write).
+                        if value_kind(module, module.exprs.get(rx.decl.body)) != ValueKind::Str {
+                            return Err(CodegenError::Unsupported(
+                                "whole-style binds must lower to strings in v1 (format with a \
+                                 template literal) — the whole-style spelling applies CSS text",
+                            ));
+                        }
+                        let body = gen_expr(module, rx.decl.body)?;
+                        let pname = syn::Ident::new(
+                            &format!("p_f{}_d{dynamic}", rx.decl.owner.get()),
+                            Span::call_site(),
+                        );
+                        let hole_idx = dynamic as usize;
+                        let inner = quote! {
+                            let v: ::alloc::string::String = ::core::clone::Clone::clone(&(#body));
+                            if v != self.#pname {
+                                self.#pname = v.clone();
+                                #recv.set_style_str(h, #hole_idx, &v);
+                            }
+                        };
+                        let scoped = ctx_scope(&ctx, inner);
+                        run_arms.push(quote! { #cname => { #scoped } });
+                    }
+                    DynamicKind::Children | DynamicKind::PropPass { .. } => {
                         return Err(CodegenError::Unsupported(
-                            "children/prop-pass/whole-style dynamics (M2)",
+                            "children/prop-pass dynamics (M2)",
                         ));
                     }
                 }
@@ -3157,14 +3202,17 @@ fn subtree_is_static(module: &ViewModule, frag_id: FragmentId) -> bool {
 
 /// Whether a fragment subtree's only dynamics are binds the delivered-value
 /// channel carries (ADR-0045, the reactive branch-fill admission; grown by
-/// the attribute lift, ADR-0046, the class lift, ADR-0047, and the style
-/// lift, ADR-0048): text binds, dynamic attributes, dynamic classes and
-/// dynamic style properties — all are "parent evaluates, the value crosses
-/// as data" shapes the callback applies from a delivered [`FillVal`]. A
-/// style prop's value is a string (§8.1 longhand values), so it rides the
-/// existing `Str` kind with the walk-derived prop id. Events, refs, html
-/// and whole-object style binds (anything the callback cannot apply from a
-/// delivered value) keep the fail-closed denial.
+/// the attribute lift, ADR-0046, the class lift, ADR-0047, the style lift,
+/// ADR-0048, and the whole-style protocol, ADR-0049): text binds, dynamic
+/// attributes, dynamic classes, dynamic style properties and whole-object
+/// style binds — all are "parent evaluates, the value crosses as data"
+/// shapes the callback applies from a delivered [`FillVal`]. A style prop's
+/// value is a string (§8.1 longhand values), so it rides the existing `Str`
+/// kind with the walk-derived prop id; a whole style's value IS the style
+/// text (§8.1), so it rides the same `Str` kind — one static position, the
+/// walk-derived hole carries the semantics. Events, refs and html (anything
+/// the callback cannot apply from a delivered value) keep the fail-closed
+/// denial.
 fn subtree_binds_only(module: &ViewModule, frag_id: FragmentId) -> bool {
     let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
         return false;
@@ -3176,6 +3224,7 @@ fn subtree_binds_only(module: &ViewModule, frag_id: FragmentId) -> bool {
                 | DynamicKind::Attr { .. }
                 | DynamicKind::Class
                 | DynamicKind::StyleProp { .. }
+                | DynamicKind::Style
         )
     }) && frag.children.iter().all(|&c| subtree_binds_only(module, c))
 }
@@ -3223,13 +3272,20 @@ enum FillBind {
         /// The property name (the strings table id).
         prop: StrId,
     },
+    /// A whole-object style bind (the whole-style protocol, ADR-0049): the
+    /// value IS the style text (§8.1 — CSS values are strings), written on
+    /// the hole wholesale (`set_style_str`, the whole-style run arm's
+    /// spelling). No new delivered kind: the string rides the existing `Str`
+    /// spelling — one static position, the walk-derived hole carries the
+    /// semantics the per-property family splits across walk and channel.
+    Style,
 }
 
 /// The delivered binds of a fill subtree, in delivery order: a pre-order walk
-/// of the fragment tree, each text, attribute or class dynamic as
-/// `(hole index, bind kind, expr)`. Both ends of the values channel derive
-/// their layout from this one walk — the parent's delivery vec and the
-/// callback's application arms cannot disagree.
+/// of the fragment tree, each text, attribute, class, style-prop or
+/// whole-style dynamic as `(hole index, bind kind, expr)`. Both ends of the
+/// values channel derive their layout from this one walk — the parent's
+/// delivery vec and the callback's application arms cannot disagree.
 fn fill_deliver_binds(module: &ViewModule, frag_id: FragmentId) -> Vec<(usize, FillBind, ExprId)> {
     let mut out = Vec::new();
     fill_deliver_binds_into(module, frag_id, &mut out);
@@ -3255,6 +3311,7 @@ fn fill_deliver_binds_into(
             },
             DynamicKind::Class => FillBind::Class,
             DynamicKind::StyleProp { prop } => FillBind::StyleProp { prop: *prop },
+            DynamicKind::Style => FillBind::Style,
             _ => continue,
         };
         out.push((di, bind, d.expr));
@@ -3365,9 +3422,10 @@ fn field_name_for(module: &ViewModule, component: ComponentId) -> String {
     sanitize(&name).to_ascii_lowercase()
 }
 
-/// Every StyleProp dynamic in this component tree, as (fragment id, dynamic
-/// index) — the prev-slot field key (M7: per-fragment keys).
-fn collect_styleprop_dynamics(module: &ViewModule, root: FragmentId) -> Vec<(u32, u32)> {
+/// Every style dynamic (StyleProp or whole-style, ADR-0049) in this
+/// component tree, as (fragment id, dynamic index) — the prev-slot field
+/// key (M7: per-fragment keys).
+fn collect_style_prevdiff_dynamics(module: &ViewModule, root: FragmentId) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = Vec::new();
     let mut stack = vec![root];
     while let Some(f) = stack.pop() {
@@ -3375,7 +3433,7 @@ fn collect_styleprop_dynamics(module: &ViewModule, root: FragmentId) -> Vec<(u32
             continue;
         };
         for (di, d) in frag.dynamics.iter().enumerate() {
-            if matches!(d.kind, DynamicKind::StyleProp { .. }) {
+            if matches!(d.kind, DynamicKind::StyleProp { .. } | DynamicKind::Style) {
                 out.push((f.get(), di as u32));
             }
         }
@@ -3499,6 +3557,16 @@ fn child_props_arg(
                                     &[(#prop_id, ::lig_runtime::PropVal::Raw(s))],
                                 );
                             }
+                        }
+                    }
+                }
+                FillBind::Style => quote! {
+                    if let ::core::option::Option::Some(
+                        ::lig_runtime::FillVal::Str(s),
+                    ) = vals.get(#k)
+                    {
+                        if let ::core::option::Option::Some(f) = b.slot_fill_mut(#odi) {
+                            f.set_style_str(h, #hole, s);
                         }
                     }
                 },
@@ -3706,8 +3774,8 @@ fn build_content_ctx(
                              the protocol does not carry; the branch-fill callback mounts \
                              parent statics and applies delivered values only — parent-authored \
                              events and html keep the fail-closed denial (the coordination \
-                             carries no parent state; whole-style slot content denies at \
-                             the frontend, LIG-E001)",
+                             carries no parent state; the delivered binds are statics, text, \
+                             attribute, class, style-prop and whole-style — ADR-0049)",
                         ));
                     }
                     None => {
@@ -5795,6 +5863,15 @@ fn emit_item_method(
                     f.set_style_dyn(h, #di, &[(#prop_id, ::lig_runtime::PropVal::Raw(&(#v)))]);
                 });
             }
+            DynamicKind::Style => {
+                // ADR-0049: the whole-style bind commit rides the replay like
+                // every scalar bind — the value IS the style text (§8.1),
+                // applied wholesale (`set_style_str`, the run arm's spelling).
+                let v = gen_item_expr(module, d.expr, for_ir, item_ty)?;
+                commits.push(quote! {
+                    f.set_style_str(h, #di, &(#v));
+                });
+            }
             DynamicKind::Event { .. } => {
                 // M15 per-item dispatch: the handler body rides the fire fn
                 // (item/index substituted); the attach rides the reconcile's
@@ -5872,10 +5949,9 @@ fn emit_item_method(
             DynamicKind::Html
             | DynamicKind::Ref
             | DynamicKind::Children
-            | DynamicKind::PropPass { .. }
-            | DynamicKind::Style => {
+            | DynamicKind::PropPass { .. } => {
                 return Err(CodegenError::Unsupported(
-                    "html/ref/children/prop-pass/style dynamics inside list item bodies \
+                    "html/ref/children/prop-pass dynamics inside list item bodies \
                      are not admitted (the per-item composition follow-ups)",
                 ));
             }
@@ -6043,6 +6119,11 @@ fn leg_bind_commit(
                 b.set_style_dyn(h, #di, &[(#prop_id, ::lig_runtime::PropVal::Raw(&(#v)))]);
             })
         }
+        DynamicKind::Style => {
+            // ADR-0049: the leg's whole-style bind re-applies per replay pass
+            // — the value IS the style text (§8.1), applied wholesale.
+            Some(quote! { b.set_style_str(h, #di, &(#v)); })
+        }
         _ => None,
     })
 }
@@ -6131,7 +6212,8 @@ fn emit_item_branch_arm(
                 DynamicKind::Text
                 | DynamicKind::Class
                 | DynamicKind::Attr { .. }
-                | DynamicKind::StyleProp { .. } => {
+                | DynamicKind::StyleProp { .. }
+                | DynamicKind::Style => {
                     if expr_reads_state(module.exprs.get(ld.expr)) {
                         return Err(CodegenError::Unsupported(
                             "state-reading binds inside item-branch legs need the \
@@ -6199,8 +6281,7 @@ fn emit_item_branch_arm(
                 | DynamicKind::Html
                 | DynamicKind::Ref
                 | DynamicKind::Children
-                | DynamicKind::PropPass { .. }
-                | DynamicKind::Style => {
+                | DynamicKind::PropPass { .. } => {
                     return Err(CodegenError::Unsupported(
                         "structural dynamics inside item-branch legs are not admitted — \
                          per-item composition beyond the leg's own surface is the \
@@ -6533,6 +6614,11 @@ fn nested_bind_commit(
                 g.set_style_dyn(h, #di, &[(#prop_id, ::lig_runtime::PropVal::Raw(&(#v)))]);
             })
         }
+        DynamicKind::Style => {
+            // ADR-0049: the whole-style bind re-applies per replay pass —
+            // the value IS the style text (§8.1), applied wholesale.
+            Some(quote! { g.set_style_str(h, #di, &(#v)); })
+        }
         _ => None,
     })
 }
@@ -6658,7 +6744,8 @@ fn emit_item_nested_list_arm(
             DynamicKind::Text
             | DynamicKind::Class
             | DynamicKind::Attr { .. }
-            | DynamicKind::StyleProp { .. } => {
+            | DynamicKind::StyleProp { .. }
+            | DynamicKind::Style => {
                 if expr_reads_state(module.exprs.get(ld.expr)) {
                     return Err(CodegenError::Unsupported(
                         "state-reading binds inside nested list bodies need the \
@@ -6693,8 +6780,7 @@ fn emit_item_nested_list_arm(
             | DynamicKind::Html
             | DynamicKind::Ref
             | DynamicKind::Children
-            | DynamicKind::PropPass { .. }
-            | DynamicKind::Style => {
+            | DynamicKind::PropPass { .. } => {
                 return Err(CodegenError::Unsupported(
                     "structural dynamics inside nested list bodies are not admitted — \
                      per-item composition beyond the inner body's own surface and its \
@@ -7035,7 +7121,8 @@ fn emit_item_cube_list_arm(
             DynamicKind::Text
             | DynamicKind::Class
             | DynamicKind::Attr { .. }
-            | DynamicKind::StyleProp { .. } => {
+            | DynamicKind::StyleProp { .. }
+            | DynamicKind::Style => {
                 if expr_reads_state(module.exprs.get(cd.expr)) {
                     return Err(CodegenError::Unsupported(
                         "state-reading binds inside doubly-nested list bodies need the \
@@ -7062,8 +7149,7 @@ fn emit_item_cube_list_arm(
             | DynamicKind::Html
             | DynamicKind::Ref
             | DynamicKind::Children
-            | DynamicKind::PropPass { .. }
-            | DynamicKind::Style => {
+            | DynamicKind::PropPass { .. } => {
                 return Err(CodegenError::Unsupported(
                     "structural dynamics inside doubly-nested list bodies are not \
                      admitted — per-item composition beyond the L3 body's own surface \
@@ -7388,6 +7474,11 @@ fn cube_bind_commit(
             Some(quote! {
                 g.set_style_dyn(h, #di, &[(#prop_id, ::lig_runtime::PropVal::Raw(&(#v)))]);
             })
+        }
+        DynamicKind::Style => {
+            // ADR-0049: the whole-style bind re-applies per replay pass —
+            // the value IS the style text (§8.1), applied wholesale.
+            Some(quote! { g.set_style_str(h, #di, &(#v)); })
         }
         _ => None,
     })
