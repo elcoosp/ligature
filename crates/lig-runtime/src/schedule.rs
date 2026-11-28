@@ -134,6 +134,7 @@ mod tests {
         fn set_class(&mut self, _node: NodeId, _class: Option<&str>) {}
         fn set_style(&mut self, _node: NodeId, _style: crate::host::StyleConstId) {}
         fn set_style_dyn(&mut self, _node: NodeId, _props: &[(u32, crate::host::PropVal<'_>)]) {}
+        fn set_style_str(&mut self, _node: NodeId, _css: &str) {}
         fn set_html(&mut self, _node: NodeId, _html: &str) {}
         fn insert(&mut self, _parent: NodeId, _child: NodeId, _index: u32) {}
         fn remove(&mut self, _parent: NodeId, _child: NodeId) {}
