@@ -314,8 +314,12 @@ fn budgets_gate_reports_the_ledger_table() {
     assert!(stdout.contains("gen_counter_bytes"), "bytes row: {stdout}");
     assert!(stdout.contains("7666"), "D-8-pinned byte count: {stdout}");
     assert!(
-        stdout.contains("all 38 row(s) within budget"),
+        stdout.contains("all 39 row(s) within budget"),
         "summary present: {stdout}"
+    );
+    assert!(
+        stdout.contains("codegen_branch_fill_style"),
+        "M34 style row: {stdout}"
     );
     assert!(
         stdout.contains("codegen_composed"),
