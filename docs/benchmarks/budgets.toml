@@ -286,3 +286,12 @@ name = "codegen_for_event_nested"
 metric = "time"
 budget = 5500.0
 note = "M28 reference median 1044 µs (codegen/for-event-nested bench, release, Linux x86_64; the inner reconcile + apply + key trio and the index-pair fire fn ride generate_module); ≈5.3× headroom"
+
+# Codegen over the branch-fill surface (M29): the branch-mount fill
+# coordination — the child's fill-callback arm, the props-channel wiring, and
+# the two use-site panels ride generate_module.
+[[budget]]
+name = "codegen_branch_fill_child"
+metric = "time"
+budget = 3800.0
+note = "M29 reference median 758.8 µs (codegen/branch-fill-child bench, release, Linux x86_64; the fill-callback arm and the props-channel wiring ride generate_module); ≈5.0× headroom"
