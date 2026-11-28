@@ -477,6 +477,10 @@ fn generate_component_pieces(
         let fname = syn::Ident::new(field, Span::call_site());
         let child_ty = syn::Ident::new(&child_name, Span::call_site());
         let props_ty = syn::Ident::new(&format!("{child_name}Props"), Span::call_site());
+        // M29: the props argument carries this use's branch-mount fill
+        // callbacks (default when it wires none).
+        let props_arg =
+            child_props_arg(module, &prefix, use_site.comp_idx, &use_site.ir, &props_ty);
         // M10 per-mount identity: a use on a BRANCH fragment (If/Show body —
         // any base, author or child side) rebuilds its instance per mount,
         // so the field is `Option<Child>` (built in the mounting arm,
@@ -503,7 +507,7 @@ fn generate_component_pieces(
         } else {
             struct_fields.push(quote! { pub #fname: #child_ty });
             init_fields.push(quote! {
-                #fname: #child_ty::build(h, #props_ty::default())
+                #fname: #child_ty::build(h, #props_arg)
             });
         }
     }
@@ -554,6 +558,22 @@ fn generate_component_pieces(
             struct_fields.push(quote! { #fname: u8 });
             init_fields.push(quote! { #fname: 0u8 });
         }
+    }
+
+    // --- branch-mount fill callbacks (M29): one `Option<BranchFill>` per
+    // branch-internal outlet on the component's OWN tree (the ADR-0024 §4
+    // coordination). A use site that fills such an outlet registers the
+    // parent-authored mount in its build (or the per-mount rebuild); the
+    // child's branch-mount arm invokes whichever callbacks are registered.
+    // `None` — an outlet no use site fills — leaves the M10 fallback mount
+    // byte-for-behavior.
+    for outlet in collect_branch_outlets(module, root) {
+        let fname = syn::Ident::new(&fill_field_name(&outlet), Span::call_site());
+        struct_fields.push(quote! { #fname: ::core::option::Option<::lig_runtime::BranchFill> });
+        // M29: the callbacks ride the props channel — set from the use
+        // site's props argument BEFORE the init flush, so the build-time
+        // branch mount mounts the fill, not the fallback.
+        init_fields.push(quote! { #fname: props.#fname });
     }
 
     // --- run arms -------------------------------------------------------------
@@ -828,9 +848,21 @@ fn generate_component_pieces(
                                     &format!("{child_name}Props"),
                                     Span::call_site(),
                                 );
+                                // M29: the props argument carries this use's
+                                // branch-mount fill callbacks (the callbacks
+                                // exist before the instance's init flush, so
+                                // the build-time branch mount mounts the
+                                // fill).
+                                let props_arg = child_props_arg(
+                                    module,
+                                    &prefix,
+                                    c.component.get() as usize,
+                                    c,
+                                    &props_ty,
+                                );
                                 leg_rebuilds[li].push(quote! {
                                     self.#field =
-                                        Some(#child_ty::build(h, #props_ty::default()));
+                                        Some(#child_ty::build(h, #props_arg));
                                 });
                                 leg_rebuilds[li].push(quote! {
                                     if let Some(n) = (#branch_read).map(|b| b.hole(#di)) {
@@ -1170,6 +1202,35 @@ fn generate_component_pieces(
                                         Some((fb, _)) => (fb, false),
                                         None => match fallback {
                                             Some(fb) => (*fb, true),
+                                            // M29: no fallback and no
+                                            // author-side fill — a
+                                            // registered `BranchFill`
+                                            // callback may still mount
+                                            // the outlet at branch-mount
+                                            // time.
+                                            None if use_site.is_none() => {
+                                                let fillfield = syn::Ident::new(
+                                                    &fill_field_name(&BranchOutlet {
+                                                        owner: rx.decl.owner.get(),
+                                                        dyn_idx: dynamic as usize,
+                                                        leg: li,
+                                                        outlet: di,
+                                                        name: *slot_name,
+                                                    }),
+                                                    Span::call_site(),
+                                                );
+                                                let body = quote! {
+                                                    if let ::core::option::Option::Some(fill) = self.#fillfield.as_mut() {
+                                                        fill(h, b);
+                                                    }
+                                                };
+                                                leg_assembly[li].push(emit_assembly_walk(
+                                                    &ctx_frag_mut(&ctx),
+                                                    slot,
+                                                    &body,
+                                                ));
+                                                continue;
+                                            }
                                             None => continue,
                                         },
                                     };
@@ -1259,15 +1320,46 @@ fn generate_component_pieces(
                                             leg_assembly_masks[li] |= subtree_init_mask(module, mf);
                                         }
                                     }
-                                    let body = quote! {
-                                        b.mount_slot(h, #di, #origin, #c_tpl, #c_holes, #c_branches);
-                                        #(#rec)*
-                                    };
-                                    leg_assembly[li].push(emit_assembly_walk(
-                                        &ctx_frag_mut(&ctx),
-                                        slot,
-                                        &body,
-                                    ));
+                                    if use_site.is_none() {
+                                        // M29 (child-side): the registered
+                                        // fill callback wins; the fallback
+                                        // mounts only when the outlet stays
+                                        // unfilled — the fill-first
+                                        // discipline, checked at mount time.
+                                        let fillfield = syn::Ident::new(
+                                            &fill_field_name(&BranchOutlet {
+                                                owner: rx.decl.owner.get(),
+                                                dyn_idx: dynamic as usize,
+                                                leg: li,
+                                                outlet: di,
+                                                name: *slot_name,
+                                            }),
+                                            Span::call_site(),
+                                        );
+                                        let body = quote! {
+                                            if let ::core::option::Option::Some(fill) = self.#fillfield.as_mut() {
+                                                fill(h, b);
+                                            } else {
+                                                b.mount_slot(h, #di, #origin, #c_tpl, #c_holes, #c_branches);
+                                                #(#rec)*
+                                            }
+                                        };
+                                        leg_assembly[li].push(emit_assembly_walk(
+                                            &ctx_frag_mut(&ctx),
+                                            slot,
+                                            &body,
+                                        ));
+                                    } else {
+                                        let body = quote! {
+                                            b.mount_slot(h, #di, #origin, #c_tpl, #c_holes, #c_branches);
+                                            #(#rec)*
+                                        };
+                                        leg_assembly[li].push(emit_assembly_walk(
+                                            &ctx_frag_mut(&ctx),
+                                            slot,
+                                            &body,
+                                        ));
+                                    }
                                     // Author-side fills are NOT under the
                                     // branch subtree: their reactions join the
                                     // mount mask so the fresh content's binds
@@ -2349,8 +2441,11 @@ fn generate_component_pieces(
     }
 
     // Props struct: fields mirror the component's Prop declarations (§7.6).
+    // M29: plus one `Option<BranchFill>` per branch-internal outlet on the
+    // component's own tree — the channel the use site passes its branch
+    // fill callbacks through (None when unfilled: the fallback mounts).
     let decl = module.components.get(component.get() as usize);
-    let props_fields: Vec<proc_macro2::TokenStream> = decl
+    let mut props_fields: Vec<proc_macro2::TokenStream> = decl
         .map(|d| {
             d.props
                 .iter()
@@ -2363,6 +2458,10 @@ fn generate_component_pieces(
                 .collect()
         })
         .unwrap_or_default();
+    for outlet in collect_branch_outlets(module, root) {
+        let f = syn::Ident::new(&fill_field_name(&outlet), Span::call_site());
+        props_fields.push(quote! { pub #f: ::core::option::Option<::lig_runtime::BranchFill> });
+    }
     let props_ty = syn::Ident::new(&format!("{struct_name}Props"), Span::call_site());
 
     let digest = module.fingerprint_fragment(root);
@@ -2650,6 +2749,148 @@ fn collect_component_uses(module: &ViewModule, root: FragmentId) -> Vec<Componen
     out
 }
 
+/// A branch-internal outlet on a component's own tree (M29, the ADR-0024 §4
+/// coordination): the owner fragment + If dynamic + leg ordinal + the
+/// outlet's dynamic index. Both sides of the coordination derive the
+/// callback field from this one record — the child's branch-mount arm
+/// invokes `fill_f{owner}_d{dyn}_l{leg}_o{outlet}` and the parent's build
+/// registers the same field — so the two can never disagree.
+#[derive(Debug, Clone)]
+struct BranchOutlet {
+    /// The fragment owning the If dynamic (the arm's `frag.id`).
+    owner: u32,
+    /// The If dynamic's index within its owner fragment.
+    dyn_idx: usize,
+    /// Leg ordinal: 0 = then, 1 = else.
+    leg: usize,
+    /// The outlet Slot dynamic's index within the leg fragment.
+    outlet: usize,
+    /// The outlet's slot name.
+    name: StrId,
+}
+
+/// The generated callback field for one branch-internal outlet.
+fn fill_field_name(outlet: &BranchOutlet) -> String {
+    format!(
+        "fill_f{}_d{}_l{}_o{}",
+        outlet.owner, outlet.dyn_idx, outlet.leg, outlet.outlet
+    )
+}
+
+/// Every branch-internal outlet reachable from a component root through its
+/// OWN branches (M29). If legs are followed (nested own branches are
+/// child-side too), but list bodies are not — item branches mount through
+/// the per-item replay (M27), not the branch-time assembly — and slot or
+/// component content subtrees are never entered (author-side ctx;
+/// `build_content_ctx` covers them).
+fn collect_branch_outlets(module: &ViewModule, frag_id: FragmentId) -> Vec<BranchOutlet> {
+    let mut out = Vec::new();
+    collect_branch_outlets_into(module, frag_id, &mut out);
+    out
+}
+
+fn collect_branch_outlets_into(
+    module: &ViewModule,
+    frag_id: FragmentId,
+    out: &mut Vec<BranchOutlet>,
+) {
+    let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
+        return;
+    };
+    for (di, d) in frag.dynamics.iter().enumerate() {
+        let DynamicKind::If(i) = &d.kind else {
+            continue;
+        };
+        let legs = core::iter::once((i.then, 0usize)).chain(i.else_.map(|e| (e, 1usize)));
+        for (lid, li) in legs {
+            let Some(lf) = module.fragments.get(lid.get() as usize) else {
+                continue;
+            };
+            for (odi, od) in lf.dynamics.iter().enumerate() {
+                if let DynamicKind::Slot { name, .. } = &od.kind {
+                    out.push(BranchOutlet {
+                        owner: frag_id.get(),
+                        dyn_idx: di,
+                        leg: li,
+                        outlet: odi,
+                        name: *name,
+                    });
+                }
+            }
+            collect_branch_outlets_into(module, lid, out);
+        }
+    }
+}
+
+/// Whether a fragment subtree carries no dynamics at all (M29): the only
+/// fill content a branch-mount callback may mount. The callback runs in the
+/// CHILD's mounting arm with no parent state in reach, so any reaction on
+/// the fill would have no owner — statics only, or the precise denial.
+fn subtree_is_static(module: &ViewModule, frag_id: FragmentId) -> bool {
+    let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
+        return true;
+    };
+    frag.dynamics.is_empty() && frag.children.iter().all(|&c| subtree_is_static(module, c))
+}
+
+/// The outlet names a use site can reach on the child's ROOT and fallback
+/// contents (the `map_child_outlets` traversal, name-only): fills these
+/// names consume mount in the parent's build — they never also wire to a
+/// branch-internal outlet, even where a name degenerately matches both.
+fn collect_reachable_outlet_names(module: &ViewModule, frag_id: FragmentId) -> HashSet<StrId> {
+    let mut out = HashSet::new();
+    collect_outlet_names_into(module, frag_id, &mut out);
+    out
+}
+
+fn collect_outlet_names_into(module: &ViewModule, frag_id: FragmentId, out: &mut HashSet<StrId>) {
+    let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
+        return;
+    };
+    for d in &frag.dynamics {
+        let DynamicKind::Slot { name, fallback } = &d.kind else {
+            continue;
+        };
+        out.insert(*name);
+        if let Some(fb) = *fallback {
+            collect_outlet_names_into(module, fb, out);
+        }
+    }
+}
+
+/// The (outlet, fill) pairs one component use mounts through branch-mount
+/// callbacks (M29): fills whose name matches a branch-internal outlet of
+/// the child's own tree, whose name no root outlet consumed, and whose
+/// content is reaction-free. `build_content_ctx` has validated every fill
+/// by the time emission runs — reactive branch fills error there — so this
+/// recomputes the matches without the error paths.
+fn branch_fill_wires(
+    module: &ViewModule,
+    comp_idx: usize,
+    ir: &lig_ir::fragment::ComponentIr,
+) -> Vec<(BranchOutlet, FragmentId)> {
+    let Some(child_root) = module.component_root(ComponentId::new(comp_idx as u32)) else {
+        return Vec::new();
+    };
+    let consumed = collect_reachable_outlet_names(module, child_root);
+    let outlets = collect_branch_outlets(module, child_root);
+    let mut wires = Vec::new();
+    for s in &ir.slots {
+        let Some(fb) = s.fallback else {
+            continue;
+        };
+        if consumed.contains(&s.name) {
+            continue;
+        }
+        if let Some(o) = outlets.iter().find(|o| o.name == s.name)
+            && subtree_is_static(module, fb)
+        {
+            wires.push((o.clone(), fb));
+        }
+    }
+    wires
+}
+
 /// The struct field name for a used child component (single use per parent
 /// in v1; multi-use appends the dynamic index).
 fn field_name_for(module: &ViewModule, component: ComponentId) -> String {
@@ -2680,6 +2921,54 @@ fn collect_styleprop_dynamics(module: &ViewModule, root: FragmentId) -> Vec<(u32
     }
     out.sort_unstable();
     out
+}
+
+/// The props argument for a child `build` call (M29): `Props::default()`
+/// unless this use wires branch-mount fill callbacks — then the props
+/// literal carries them, so the callbacks exist BEFORE the child's init
+/// flush. The child's build-time branch mount consults the callbacks; a
+/// post-build registration would lose that race (the fallback would win the
+/// outlet and `mount_slot`'s idempotence would pin it).
+fn child_props_arg(
+    module: &ViewModule,
+    prefix: &str,
+    comp_idx: usize,
+    ir: &lig_ir::fragment::ComponentIr,
+    props_ty: &syn::Ident,
+) -> proc_macro2::TokenStream {
+    let wires = branch_fill_wires(module, comp_idx, ir);
+    if wires.is_empty() {
+        return quote! { #props_ty::default() };
+    }
+    // The functional update needs remaining fields: a props struct whose
+    // only fields ARE the fill callbacks takes the full literal (the
+    // `..default()` spelling would be a needless-update lint).
+    let has_user_props = module
+        .components
+        .get(comp_idx)
+        .is_some_and(|d| !d.props.is_empty());
+    let fields = wires.iter().map(|(outlet, fb)| {
+        let fillfield = syn::Ident::new(&fill_field_name(outlet), Span::call_site());
+        let content_frag = &module.fragments[fb.get() as usize];
+        let tpl = tpl_ident(prefix, content_frag.template.get() as usize);
+        let holes = hole_ident(prefix, fb.get() as usize);
+        let branches = branch_ident(prefix, fb.get() as usize);
+        let odi = outlet.outlet;
+        quote! {
+            #fillfield: ::core::option::Option::Some(
+                ::alloc::boxed::Box::new(
+                    |h: &mut dyn ::lig_runtime::Host, b: &mut ::lig_runtime::Fragment| {
+                        b.mount_slot(h, #odi, ::lig_runtime::SlotOrigin::Fill, #tpl, #holes, #branches);
+                    },
+                ) as ::lig_runtime::BranchFill,
+            )
+        }
+    });
+    if has_user_props {
+        quote! { #props_ty { #(#fields,)* ..#props_ty::default() } }
+    } else {
+        quote! { #props_ty { #(#fields,)* } }
+    }
 }
 
 fn collect_frag_infos(module: &ViewModule, root: FragmentId) -> Vec<FragInfo> {
@@ -2822,16 +3111,40 @@ fn build_content_ctx(
     }
     // Fail-closed backstop (M9): a use-site fill that matched no outlet the
     // use can reach would silently never mount (the M6-era fail-open shape)
-    // — deny instead.
+    // — deny instead. M29: a fill MAY match an outlet on the child's OWN
+    // branch legs — the ADR-0024 §4 branch-mount coordination registers it
+    // as a [`BranchFill`](lig_runtime::BranchFill) callback the child's
+    // mounting arm invokes. Only STATIC content matches (the callback runs
+    // in the child's arm with no parent state in reach); a reactive fill
+    // keeps one precise denial — the boundary moves, it does not disappear.
     for use_site in uses {
+        let outlets = module
+            .component_root(ComponentId::new(use_site.comp_idx as u32))
+            .map(|child_root| collect_branch_outlets(module, child_root))
+            .unwrap_or_default();
         for s in &use_site.ir.slots {
             if let Some(fb) = s.fallback
                 && !matched.contains(&fb.get())
             {
-                return Err(CodegenError::Unsupported(
-                    "use-site fill names no outlet the child declares on its root or reachable \
-                     fallback contents (the fill would never mount)",
-                ));
+                match outlets.iter().find(|o| o.name == s.name) {
+                    Some(_) if subtree_is_static(module, fb) => {
+                        matched.insert(fb.get());
+                    }
+                    Some(_) => {
+                        return Err(CodegenError::Unsupported(
+                            "fill content for a child-side branch outlet carries reactions; \
+                             the branch-mount callback mounts parent statics only — \
+                             parent-authored binds, events and refs keep the fail-closed \
+                             denial (the coordination carries no parent state)",
+                        ));
+                    }
+                    None => {
+                        return Err(CodegenError::Unsupported(
+                            "use-site fill names no outlet the child declares on its root or \
+                             reachable fallback contents (the fill would never mount)",
+                        ));
+                    }
+                }
             }
         }
     }
@@ -4070,9 +4383,18 @@ fn emit_list_method(
             let child_name = sanitize(module.strings.get(decl.name));
             let child_ty = syn::Ident::new(&child_name, Span::call_site());
             let props_ty = syn::Ident::new(&format!("{child_name}Props"), Span::call_site());
+            // M29: the props argument carries this use's branch-mount fill
+            // callbacks (per-item instances wire the same as direct uses).
+            let props_arg = child_props_arg(
+                module,
+                prefix,
+                u.ir.component.get() as usize,
+                &u.ir,
+                &props_ty,
+            );
             let di = u.di;
             quote! {
-                let inst = #child_ty::build(h, #props_ty::default());
+                let inst = #child_ty::build(h, #props_arg);
                 if let Some(f) = self.frag.list_item(slot, index) {
                     let n = f.hole(#di);
                     h.insert(n, inst.frag.roots()[0], 0);
@@ -4109,9 +4431,18 @@ fn emit_list_method(
             let child_name = sanitize(module.strings.get(decl.name));
             let child_ty = syn::Ident::new(&child_name, Span::call_site());
             let props_ty = syn::Ident::new(&format!("{child_name}Props"), Span::call_site());
+            // M29: the props argument carries this use's branch-mount fill
+            // callbacks (per-item instances wire the same as direct uses).
+            let props_arg = child_props_arg(
+                module,
+                prefix,
+                u.ir.component.get() as usize,
+                &u.ir,
+                &props_ty,
+            );
             let di = u.di;
             quote! {
-                let inst = #child_ty::build(h, #props_ty::default());
+                let inst = #child_ty::build(h, #props_arg);
                 if let Some(f) = self.frag.list_item(slot, i) {
                     let n = f.hole(#di);
                     h.insert(n, inst.frag.roots()[0], 0);
@@ -4371,9 +4702,18 @@ fn emit_list_method_composed(
             let child_name = sanitize(module.strings.get(decl.name));
             let child_ty = syn::Ident::new(&child_name, Span::call_site());
             let props_ty = syn::Ident::new(&format!("{child_name}Props"), Span::call_site());
+            // M29: the props argument carries this use's branch-mount fill
+            // callbacks (per-item instances wire the same as direct uses).
+            let props_arg = child_props_arg(
+                module,
+                prefix,
+                u.ir.component.get() as usize,
+                &u.ir,
+                &props_ty,
+            );
             let di = u.di;
             quote! {
-                let inst = #child_ty::build(h, #props_ty::default());
+                let inst = #child_ty::build(h, #props_arg);
                 if let Some(f) = recv.list_item(slot, index) {
                     let n = f.hole(#di);
                     h.insert(n, inst.frag.roots()[0], 0);
@@ -4408,9 +4748,18 @@ fn emit_list_method_composed(
             let child_name = sanitize(module.strings.get(decl.name));
             let child_ty = syn::Ident::new(&child_name, Span::call_site());
             let props_ty = syn::Ident::new(&format!("{child_name}Props"), Span::call_site());
+            // M29: the props argument carries this use's branch-mount fill
+            // callbacks (per-item instances wire the same as direct uses).
+            let props_arg = child_props_arg(
+                module,
+                prefix,
+                u.ir.component.get() as usize,
+                &u.ir,
+                &props_ty,
+            );
             let di = u.di;
             quote! {
-                let inst = #child_ty::build(h, #props_ty::default());
+                let inst = #child_ty::build(h, #props_arg);
                 if let Some(f) = recv.list_item(slot, i) {
                     let n = f.hole(#di);
                     h.insert(n, inst.frag.roots()[0], 0);
