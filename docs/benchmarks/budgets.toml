@@ -296,6 +296,15 @@ metric = "time"
 budget = 3800.0
 note = "M29 reference median 758.8 µs (codegen/branch-fill-child bench, release, Linux x86_64; the fill-callback arm and the props-channel wiring ride generate_module); ≈5.0× headroom"
 
+# Codegen over the reactive branch-fill surface (M31, ADR-0045): the
+# state-carrying protocol — the value-delivering prop-pass arm, the per-outlet
+# mirrors, setter and value tick ride generate_module.
+[[budget]]
+name = "codegen_branch_fill_reactive"
+metric = "time"
+budget = 5000.0
+note = "M31 reference median 976 µs (codegen/branch-fill-reactive bench, release, Linux x86_64; the delivered-value prop-pass arm, the outlet mirrors and the value tick ride generate_module); ≈5.1× headroom"
+
 # Codegen over the cube-list surface (M30): the per-item³ mount — the L3
 # reconcile called from the inner replay, the L3 keyed plan on the inner item
 # fragment's own list table, and the index-triple fire fns ride
