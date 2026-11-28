@@ -63,8 +63,8 @@ pub enum Commit {
     SetStyleDyn {
         /// The node.
         node: NodeId,
-        /// Number of props.
-        count: usize,
+        /// The props as (prop id, rendered value) pairs, commit order.
+        props: Vec<(u32, String)>,
     },
     /// `set_html` (tiered dynamic, §6.2).
     SetHtml {
@@ -192,6 +192,17 @@ impl MockHost {
         })
     }
 
+    /// The latest dynamic-style props set on a node, as (prop id, rendered
+    /// value) pairs in commit order (the ADR-0048 style-delivery assertions
+    /// read the delivered values back).
+    #[must_use]
+    pub fn style_dyn_of(&self, node: NodeId) -> Option<&[(u32, String)]> {
+        self.commits.iter().rev().find_map(|c| match c {
+            Commit::SetStyleDyn { node: n, props } if n == &node => Some(props.as_slice()),
+            _ => None,
+        })
+    }
+
     /// The most recent SetText commit in the stream.
     #[must_use]
     pub fn last_text(&self) -> Option<&str> {
@@ -264,6 +275,14 @@ fn attr_to_string(v: &AttrVal<'_>) -> String {
     }
 }
 
+fn prop_to_string(v: &PropVal<'_>) -> String {
+    match v {
+        PropVal::Len(n) => (*n).to_string(),
+        PropVal::Keyword(k) => (*k).to_string(),
+        PropVal::Raw(r) => (*r).to_string(),
+    }
+}
+
 impl Host for MockHost {
     fn create(&mut self, node: NodeId, desc: TemplateDesc<'_>) {
         self.commits.push(Commit::Create {
@@ -314,7 +333,10 @@ impl Host for MockHost {
     fn set_style_dyn(&mut self, node: NodeId, props: &[(u32, PropVal<'_>)]) {
         self.commits.push(Commit::SetStyleDyn {
             node,
-            count: props.len(),
+            props: props
+                .iter()
+                .map(|(id, v)| (*id, prop_to_string(v)))
+                .collect(),
         });
     }
 
