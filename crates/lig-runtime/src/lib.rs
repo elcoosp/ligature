@@ -38,7 +38,7 @@ pub use host::{
     AttrVal, EvData, EventKind, HandlerId, HookId, Host, NodeId, PropVal, StyleConstId,
     TemplateDesc,
 };
-pub use mount::{BranchFill, ComponentUnit, Mounted};
+pub use mount::{BranchFill, ComponentUnit, FillVal, Mounted};
 pub use reconcile::{ListOp, SeqOp, key_hash, keyed_diff, lis_sequence, plan_keyed, unkeyed_diff};
 pub use registry::{CompId, ComponentRegistry};
 pub use schedule::{CycleError, MAX_PASSES, Reactions, Schedule, flush, flush_checked};
