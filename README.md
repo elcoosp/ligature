@@ -15,7 +15,7 @@
     <a href="docs/adr/0012-msrv-and-dependency-pins.md"><img src="https://img.shields.io/badge/MSRV-1.97%2B-informational?style=flat-square" alt="MSRV 1.97+"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-informational?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
     <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.4.0-blue?style=flat-square" alt="Version 1.4.0"/></a>
-    <a href="fixtures/README.md"><img src="https://img.shields.io/badge/conformance-43%20fixtures%20%C3%97%202%20legs-informational?style=flat-square" alt="43 conformance fixtures, both frontend legs"/></a>
+    <a href="fixtures/README.md"><img src="https://img.shields.io/badge/conformance-45%20fixtures%20%C3%97%202%20legs-informational?style=flat-square" alt="45 conformance fixtures, both frontend legs"/></a>
   </p>
 </div>
 
@@ -29,7 +29,7 @@
 
 |                                    |                                                                                                                                                                                                      |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 🧬 **Two frontends, one contract** | The same component in Solid TSX and Vue SFC lowers to byte-identical View IR — 43 fixtures × 2 legs, byte-compared against the committed contract on every push.                                     |
+| 🧬 **Two frontends, one contract** | The same component in Solid TSX and Vue SFC lowers to byte-identical View IR — 45 fixtures × 2 legs, byte-compared against the committed contract on every push.                                     |
 | 🚧 **Fail-closed admission**       | Every construct lands in exactly one Deny/Lint/Allow tier — 11 rules, each backed by an allow fixture _and_ a deny/lint fixture, synced 1:1 by CI. A Deny means zero output downstream.              |
 | 📦 **Byte-reproducible codegen**   | `quote!` → `syn::File` → `prettyplease`; the committed counter unit (7,666 B, digest `0x85d06a5c087b3589`) is byte-diffed against fresh generation, and a syn visitor enforces a readability budget. |
 | 🔩 **no_std runtime**              | `#![no_std]` + alloc, `forbid(unsafe_code)`, `Copy` node handles, LIS-stable keyed diffs, a const-scheduled flush — proven on bare-metal targets in CI.                                              |
@@ -176,6 +176,9 @@ every mount — each row is fixture-pinned on **both** frontend legs:
 | **Branch-in-item events**     | The item body's direct branch legs carry their own handlers: the branch mounts per item (per-item × per-mount legs, else legs add a per-item leg tracker), dispatch rides the leg fire fns                                     | M27   |
 | **Nested-list events**        | A keyed inner `For` on the item body mounts per OUTER item on the item's own list table: the inner binds re-apply per replay pass, the inner handlers attach per fresh inner item, dispatch rides index-pair fire fns          | M28   |
 | **Branch-mount fill coordination** | A fill for an outlet inside the CHILD's own branch mounts at branch-mount time through a `BranchFill` callback the use site passes on the props channel; statics only — parent-reactive fill content keeps one precise denial | M29   |
+| **Reactive fill values**    | The state-carrying protocol: a text bind in a branch-mount fill admits — the parent evaluates its own bind and delivers the value through per-outlet mirrors, the child's value tick re-applies it on every mount and delivery | M31   |
+| **Attribute fill binds**    | The attribute lift: an attribute bind in a branch-mount fill admits — the evaluated value crosses the same values channel and the callback writes it under the bind's key; class/style binds and events keep one precise denial | M32   |
+| **Class fill binds**        | The class lift: a class bind in a branch-mount fill admits — the evaluated name crosses the same values channel and the callback writes it on the fill hole; style binds and events keep one precise denial | M33   |
 | **Cube-list events**         | A keyed `For` on the NESTED list body mounts per INNER item on the li's own list table: the L3 binds re-apply per replay pass with all three items substituted, the L3 handlers attach per fresh inner-inner item, dispatch rides index-triple fire fns | M30   |
 
 Every component use's root attaches at its use hole exactly once per mount, in every ownership
@@ -253,6 +256,9 @@ Runnable consumer examples (`crates/lig-incremental/examples`) — no `dist/` to
 | `for_event_nested`                                   | M28: nested-list legs mounting per outer item and dispatching per pair                        |
 | `for_event_cube`                                     | M30: cube-list legs mounting per inner item and dispatching per triple                        |
 | `branch_fill_child`                                  | M29: a fill for a child's branch-internal outlet mounting per branch through the callback     |
+| `branch_fill_reactive`                               | M31: a text bind in the fill delivered through the values channel, re-applied per mount and delivery |
+| `branch_fill_attr`                                   | M32: an attribute bind in the fill delivered as `FillVal::Num` and written under its key      |
+| `branch_fill_class`                                  | M33: a class bind in the fill delivered as `FillVal::Str` and written on the fill hole        |
 | `mem_sink`                                           | the full artifact set emitted into memory                                                     |
 | `watch_sync`                                         | `Session::sync`: a watch tick's added/edited/removed diff                                     |
 | `observed_pass`                                      | M19: per-stage outcomes and wall clocks as events                                             |
@@ -329,13 +335,15 @@ bodies admit: M15 through M28).
 | M29       | Branch-mount fill coordination (child-branch outlet fills)   | [report](docs/m29/REPORT.md) |
 | M30       | Cube-list events (per-item × per-item × per-item legs)       | [report](docs/m30/REPORT.md) |
 | M31       | The state-carrying branch-fill protocol (reactive branch-mount fills) | [report](docs/m31/REPORT.md) |
+| M32       | The attribute lift for branch-fill content (attribute binds) | [report](docs/m32/REPORT.md) |
+| M33       | The class lift for branch-fill content (class binds)         | [report](docs/m33/REPORT.md) |
 
 M0–M11 (the frontends, IR, admission, codegen, runtime, slots and branch assembly) are covered
 by the reports below and the [composition table](#what-composes).
 
 ## Learn more
 
-- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m31/`: what each milestone delivered and measured
+- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m33/`: what each milestone delivered and measured
 - [docs/appendix-a.md](docs/appendix-a.md) — the annotated generated unit every gate pins
 - [Admission rules](docs/admission/rules.md) — the Deny/Lint/Allow table · the [15-doc diagnostic catalog](docs/errors/)
 - [fixtures/README.md](fixtures/README.md) — the conformance contract both frontends must satisfy
@@ -375,6 +383,8 @@ by the reports below and the [composition table](#what-composes).
 | 0043 | The branch-mount fill coordination          |
 | 0044 | The per-item cube lists                     |
 | 0045 | The state-carrying branch-fill protocol     |
+| 0046 | The attribute lift for branch-fill content  |
+| 0047 | The class lift for branch-fill content      |
 
 **Consumer & sessions**
 
