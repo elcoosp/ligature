@@ -288,6 +288,11 @@ pub trait Host {
     fn set_style(&mut self, node: NodeId, style: StyleConstId);
     /// Apply dynamic style properties (prev-diffed by generated code, C5).
     fn set_style_dyn(&mut self, node: NodeId, props: &[(u32, PropVal<'_>)]);
+    /// Apply a whole style from one string-typed expression (ADR-0049, the
+    /// whole-object style family: §8.1's CSS values are strings, so the
+    /// family's value is the style text itself — prev-diffed by generated
+    /// code, C5, like every bind commit).
+    fn set_style_str(&mut self, node: NodeId, css: &str);
     /// Replace raw HTML content (tiered: `Lint` on web-capable hosts, `Deny`
     /// on layout-only profiles, §6.2/§8.2). Hosts that cannot honor it must
     /// treat this as an error path — fail-closed mirrors the compiler.
