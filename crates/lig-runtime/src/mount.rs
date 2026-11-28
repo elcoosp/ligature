@@ -235,6 +235,7 @@ mod tests {
         Create(NodeId),
         Text(NodeId, String),
         Attr(NodeId, String, Option<String>),
+        StyleStr(NodeId, String),
         Destroy(NodeId),
     }
 
@@ -300,6 +301,9 @@ mod tests {
         fn set_class(&mut self, _n: NodeId, _c: Option<&str>) {}
         fn set_style(&mut self, _n: NodeId, _s: crate::host::StyleConstId) {}
         fn set_style_dyn(&mut self, _n: NodeId, _p: &[(u32, crate::host::PropVal<'_>)]) {}
+        fn set_style_str(&mut self, n: NodeId, css: &str) {
+            self.commits.push(Commit::StyleStr(n, css.to_string()));
+        }
         fn set_html(&mut self, _n: NodeId, _h: &str) {}
         fn insert(&mut self, _p: NodeId, _c: NodeId, _i: u32) {}
         fn remove(&mut self, _p: NodeId, _c: NodeId) {}
@@ -706,6 +710,91 @@ mod tests {
         assert_eq!(
             attrs.last().copied(),
             Some(("data-count", Some("42"))),
+            "re-delivery re-applies"
+        );
+    }
+
+    #[test]
+    fn branch_fill_applies_delivered_whole_style_into_the_mounted_fill() {
+        // The whole-style protocol (ADR-0049): the delivered slice carries
+        // the whole-style bind's value as `FillVal::Str` — the value IS the
+        // style text (§8.1) — and the generated closure's application arm
+        // writes it wholesale through `set_style_str`, the whole-style run
+        // arm's spelling; the whole protocol at the runtime level, no parent
+        // state in reach.
+        static FILL_TPL: &[TplNode] = &[TplNode::Element {
+            tag: "b",
+            attrs: &[],
+            style: None,
+            children: &[TplNode::Marker],
+        }];
+        static FILL_HOLES: &[&[AnchorStep]] = &[&[AnchorStep::Down(0)]];
+        static FILL_BRANCHES: &[&[AnchorStep]] = &[];
+        static LOCAL_BRANCH_TPL: &[TplNode] = &[TplNode::Element {
+            tag: "p",
+            attrs: &[],
+            style: None,
+            children: &[TplNode::Marker],
+        }];
+
+        let mut h = RecHost::default();
+        let mut m = Mounted::mount(&mut h, Mini::build);
+        m.state()
+            .fragment()
+            .mount_branch(&mut h, 0, LOCAL_BRANCH_TPL, &[], &[]);
+
+        // The generated closure spelling: mount (idempotent) + apply the
+        // delivered slice through the fill accessor.
+        let mut fill: BranchFill =
+            Box::new(|h: &mut dyn Host, b: &mut Fragment, vals: &[FillVal]| {
+                b.mount_slot(
+                    h,
+                    0,
+                    crate::fragment::SlotOrigin::Fill,
+                    FILL_TPL,
+                    FILL_HOLES,
+                    FILL_BRANCHES,
+                );
+                if let Some(FillVal::Str(s)) = vals.first()
+                    && let Some(f) = b.slot_fill_mut(0)
+                {
+                    f.set_style_str(h, 0, s);
+                }
+            });
+        let branch = m.state().fragment().branch_mut(0).expect("branch mounted");
+        fill(&mut h, branch, &[FillVal::Str("color: crimson".into())]);
+        let styles: Vec<&str> = h
+            .commits
+            .iter()
+            .filter_map(|c| match c {
+                Commit::StyleStr(_, css) => Some(css.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            styles.last().copied(),
+            Some("color: crimson"),
+            "the delivered whole style landed on the fill hole"
+        );
+        // Re-delivery re-applies through the same callback — the value-tick
+        // shape — with the branch already mounted (mount_slot idempotence).
+        let branch = m
+            .state()
+            .fragment()
+            .branch_mut(0)
+            .expect("branch still mounted");
+        fill(&mut h, branch, &[FillVal::Str("color: navy".into())]);
+        let styles: Vec<&str> = h
+            .commits
+            .iter()
+            .filter_map(|c| match c {
+                Commit::StyleStr(_, css) => Some(css.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            styles.last().copied(),
+            Some("color: navy"),
             "re-delivery re-applies"
         );
     }
