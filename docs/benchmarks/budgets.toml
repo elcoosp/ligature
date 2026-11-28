@@ -305,6 +305,26 @@ metric = "time"
 budget = 5000.0
 note = "M31 reference median 976 µs (codegen/branch-fill-reactive bench, release, Linux x86_64; the delivered-value prop-pass arm, the outlet mirrors and the value tick ride generate_module); ≈5.1× headroom"
 
+# Codegen over the attribute branch-fill surface (M32, ADR-0046): the
+# attribute lift — the attr-bind delivery spelling in the prop-pass arm, the
+# per-outlet mirrors and the `set_attr` application arms ride
+# generate_module.
+[[budget]]
+name = "codegen_branch_fill_attr"
+metric = "time"
+budget = 5000.0
+note = "M32 reference median 959.4 µs (codegen/branch-fill-attr bench, release, Linux x86_64; the delivered-attribute prop-pass arm, the outlet mirrors and the set_attr application arm ride generate_module); ≈5.2× headroom"
+
+# Codegen over the class branch-fill surface (M33, ADR-0047): the class
+# lift — the class-bind delivery spelling in the prop-pass arm, the
+# per-outlet mirrors and the `set_class` application arm ride
+# generate_module.
+[[budget]]
+name = "codegen_branch_fill_class"
+metric = "time"
+budget = 5000.0
+note = "M33 reference median 961.9 µs (codegen/branch-fill-class bench, release, Linux x86_64; the delivered-class prop-pass arm, the outlet mirrors and the set_class application arm ride generate_module); ≈5.2× headroom"
+
 # Codegen over the cube-list surface (M30): the per-item³ mount — the L3
 # reconcile called from the inner replay, the L3 keyed plan on the inner item
 # fragment's own list table, and the index-triple fire fns ride
