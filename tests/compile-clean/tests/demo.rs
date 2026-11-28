@@ -3,12 +3,12 @@
 //! compile-clean fixture run end-to-end.
 
 use compile_clean::{
-    branch_fill_child, component_use, counter, dynamic_style, effect_multi, event_object,
-    for_composed_content, for_event, for_event_composed, for_event_cube, for_event_item_branch,
-    for_event_nested, for_keyed, for_list, list_component, list_slot, per_mount_fill_ref,
-    per_mount_nested_fill_ref, show_else, slots_branch_component, slots_branch_outlet,
-    slots_component, slots_dynamic, slots_named, slots_nested, slots_structural, template_ref,
-    v_model,
+    branch_fill_child, branch_fill_reactive, component_use, counter, dynamic_style, effect_multi,
+    event_object, for_composed_content, for_event, for_event_composed, for_event_cube,
+    for_event_item_branch, for_event_nested, for_keyed, for_list, list_component, list_slot,
+    per_mount_fill_ref, per_mount_nested_fill_ref, show_else, slots_branch_component,
+    slots_branch_outlet, slots_component, slots_dynamic, slots_named, slots_nested,
+    slots_structural, template_ref, v_model,
 };
 use lig_runtime::{EvData, SlotOrigin, key_hash};
 use mock_host::{Commit, MockHost};
@@ -1611,6 +1611,111 @@ fn branch_fill_child_mounts_the_fill_per_branch_mount() {
         h.count_kind("SetText"),
         texts + 1,
         "the fresh fill re-instantiated its static text"
+    );
+    // The twin rode the whole cycle untouched.
+    let bare = app.panel_2.frag.branch(0).expect("twin branch mounted");
+    assert_eq!(
+        bare.slot_origin(0),
+        Some(SlotOrigin::Fallback),
+        "the unfilled twin's fallback is untouched"
+    );
+}
+
+/// The reactive branch-fill protocol (ADR-0045), end to end: a text bind
+/// inside a branch-outlet fill COMPILES and runs — the parent evaluates the
+/// bind in its prop-pass arm and delivers the value through the child's
+/// per-outlet mirrors, the child's branch-mount arm mounts the fill AND
+/// applies the delivered values, re-delivery re-applies through the outlet's
+/// value tick without a branch flip, and a child-driven branch cycle
+/// remounts the skeleton and re-applies the CURRENT mirrors synchronously.
+/// (The M29/M30 reports' carried gap: "reactive content in branch-mount
+/// fills … the coordination's own next protocol".)
+#[test]
+fn reactive_branch_fill_mounts_and_applies_delivered_values() {
+    let mut h = MockHost::new();
+    let mut app =
+        branch_fill_reactive::App::build(&mut h, branch_fill_reactive::AppProps::default());
+    // The branch mounted at build (on = true); the fill carries the value
+    // the parent's prop-pass arm delivered during the parent's init flush.
+    let filled = app.panel.frag.branch(0).expect("branch mounted at build");
+    assert_eq!(
+        filled.slot_origin(0),
+        Some(SlotOrigin::Fill),
+        "the registered callback mounted the fill at branch mount"
+    );
+    let fill = filled.slot_fill(0).expect("the reactive fill mounted");
+    assert_eq!(
+        h.text_of(fill.hole(0)),
+        Some("7"),
+        "the delivered value applied into the fill's hole"
+    );
+    // The unfilled twin keeps its fallback (byte-for-behavior M29).
+    let bare = app.panel_2.frag.branch(0).expect("twin branch mounted");
+    assert_eq!(
+        bare.slot_origin(0),
+        Some(SlotOrigin::Fallback),
+        "the unfilled outlet keeps its fallback"
+    );
+    // Re-delivery without a branch flip: the parent's prop-pass arm
+    // delivers the new value, the child's value tick re-applies it.
+    let creates_before = h.count_kind("Create");
+    let destroys_before = h.count_kind("Destroy");
+    app.set_count(42);
+    lig_runtime::flush(&mut app, &mut h);
+    let filled = app.panel.frag.branch(0).expect("branch still mounted");
+    let fill = filled.slot_fill(0).expect("the fill survives the delivery");
+    assert_eq!(
+        h.text_of(fill.hole(0)),
+        Some("42"),
+        "the re-delivered value re-applied through the value tick"
+    );
+    assert_eq!(
+        h.count_kind("Create"),
+        creates_before,
+        "a value re-delivery rebuilds nothing"
+    );
+    assert_eq!(
+        h.count_kind("Destroy"),
+        destroys_before,
+        "a value re-delivery disposes nothing"
+    );
+    // Child-driven branch cycle: the flip arm mounts the fresh skeleton,
+    // hands it the CURRENT mirrors, and marks the value tick — the fill
+    // comes back with the last delivered value, synchronously.
+    let creates = h.count_kind("Create");
+    let texts = h.count_kind("SetText");
+    app.panel.set_on(false);
+    lig_runtime::flush(&mut app.panel, &mut h);
+    assert!(!app.panel.frag.branch_is(0), "the branch unmounted");
+    let destroyed_since = h.count_kind("Destroy") - destroys_before;
+    assert!(
+        destroyed_since > 0,
+        "the branch and its fill were torn down with it"
+    );
+    app.panel.set_on(true);
+    lig_runtime::flush(&mut app.panel, &mut h);
+    let remounted = app.panel.frag.branch(0).expect("branch remounted");
+    assert_eq!(
+        remounted.slot_origin(0),
+        Some(SlotOrigin::Fill),
+        "the callback re-mounts the fill on the fresh branch"
+    );
+    let fill = remounted.slot_fill(0).expect("the reactive fill remounted");
+    assert_eq!(
+        h.text_of(fill.hole(0)),
+        Some("42"),
+        "the fresh skeleton re-applied the current mirrors"
+    );
+    assert_eq!(
+        h.count_kind("Create"),
+        creates + destroyed_since,
+        "the remount rebuilt exactly the surface the unmount destroyed"
+    );
+    assert_eq!(
+        h.count_kind("SetText"),
+        texts + 2,
+        "one SetText per apply: the unmount disposal write and the remount's \
+         tick re-application"
     );
     // The twin rode the whole cycle untouched.
     let bare = app.panel_2.frag.branch(0).expect("twin branch mounted");
