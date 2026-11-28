@@ -310,6 +310,22 @@ fn bench_codegen_branch_fill_style(c: &mut Criterion) {
     });
 }
 
+/// Lower the whole-style branch-fill fixture once (ADR-0049: the
+/// whole-style delivery protocol — the whole-style delivery spelling in the
+/// prop-pass arm, the per-outlet mirrors and the `set_style_str`
+/// application arm ride generate_module).
+fn bench_codegen_branch_fill_whole_style(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/branch-fill-whole-style/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "branch-fill-whole-style.tsx").expect("fixture lowers");
+    c.bench_function("codegen/branch-fill-whole-style", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("branch-fill-whole-style codegens");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_codegen,
@@ -331,6 +347,7 @@ criterion_group!(
     bench_codegen_branch_fill_reactive,
     bench_codegen_branch_fill_attr,
     bench_codegen_branch_fill_class,
-    bench_codegen_branch_fill_style
+    bench_codegen_branch_fill_style,
+    bench_codegen_branch_fill_whole_style
 );
 criterion_main!(benches);
