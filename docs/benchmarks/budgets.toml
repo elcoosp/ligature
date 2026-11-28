@@ -335,6 +335,16 @@ metric = "time"
 budget = 5000.0
 note = "M34 reference median 985.4 µs (codegen/branch-fill-style bench, release, Linux x86_64; the delivered-style prop-pass arm, the outlet mirrors and the set_style_dyn application arm ride generate_module); ≈5.1× headroom"
 
+# Codegen over the whole-style branch-fill surface (M35, ADR-0049): the
+# whole-style protocol — the whole-style delivery spelling in the prop-pass
+# arm, the per-outlet mirrors and the `set_style_str` application arm ride
+# generate_module.
+[[budget]]
+name = "codegen_branch_fill_whole_style"
+metric = "time"
+budget = 5000.0
+note = "M35 reference median 967.0 µs (codegen/branch-fill-whole-style bench, release, Linux x86_64; the delivered-whole-style prop-pass arm, the outlet mirrors and the set_style_str application arm ride generate_module); ≈5.2× headroom"
+
 # Codegen over the cube-list surface (M30): the per-item³ mount — the L3
 # reconcile called from the inner replay, the L3 keyed plan on the inner item
 # fragment's own list table, and the index-triple fire fns ride
