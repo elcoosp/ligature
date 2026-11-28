@@ -35,7 +35,7 @@ leg's `setX` destructures because template assignments synthesize
 match the Solid leg's bindings (the names ride the canonical `strings`
 table).
 
-## Behavior fixtures (40)
+## Behavior fixtures (41)
 
 | Fixture | Behavior pinned |
 | --- | --- |
@@ -79,6 +79,7 @@ table).
 | `ternary-child` | conditional child with element branches (`branch_N` naming, both frontends) |
 | `per-mount-fill-ref` | per-mount fill refs (M25): a `ref={mark}` / `ref="mark"` inside the fill of a BRANCH-mounted `Panel` use — the fill content mounts with the branch (M18), and the ref captures at mount time through the guarded leg walk (the build body never reads the `Option` field); a remount cycle re-captures into the fresh node |
 | `per-mount-nested-fill-ref` | the mount walk's recursive capture walk (M26): a `ref` inside a NESTED outlet's fill of a BRANCH-mounted `Panel` use — the nested fill itself mounts with the branch through the guarded `slot_fill` → `slot_fill` chain (pre-M26 nothing mounted it), the nested bind goes live through the composed run arm, and the PARENT's ref field captures the freshly mounted nested fill hole per mount |
+| `branch-fill-child` | branch-mount fill coordination (M29): a use-site fill for an outlet inside the CHILD's own `Show`/`v-if` branch — the fill mounts at branch-mount time through the `BranchFill` callback the use site passes on the props channel (statics only; a reactive fill keeps one precise denial), the branch cycle re-invokes it on the fresh mount, and the unfilled second use keeps the outlet's own fallback |
 
 ## Rules
 
