@@ -1675,3 +1675,91 @@ export function Groups() {
         "no inner-body addressing leaks into the component scope: {text}"
     );
 }
+
+#[test]
+fn for_event_doubly_nested_list_compiles_per_item_cube() {
+    // The M29 report's "Remaining gaps / risks": "Per-item³ lists
+    // (doubly-nested — the next level of the M28 mechanism)" — the cube
+    // zone of the E118 discipline lifts. The acceptance line this test
+    // pins: a For on the NESTED body compiles, the L3 list mounts per
+    // inner item inside the inner replay (the L3 reconcile addresses the
+    // INNER ITEM fragment's own list table — one outer index, one inner
+    // index, one inner-inner index), and dispatch rides
+    // index-TRIPLE-addressed fire fns.
+    let src = r#"import { For } from "solid-js";
+
+export function Cube() {
+  const [groups, setGroups] = createSignal([[["alpha", "beta"]]]);
+  const [picked, setPicked] = createSignal("");
+  return (
+    <For each={groups()} key={(g) => g.length}>
+      {(g) => (
+        <ul>
+          <For each={g} key={(s) => s.length}>
+            {(s) => (
+              <li>
+                <For each={s} key={(n) => n}>
+                  {(n) => <span onClick={() => setPicked(n)}>{n}</span>}
+                </For>
+              </li>
+            )}
+          </For>
+        </ul>
+      )}
+    </For>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "for-event-cube.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect(
+            "codegen: an event inside a doubly-nested list body compiles — the per-item³ \
+                 zone of the E118 discipline lifts with the M28 mechanism one level deeper",
+        )
+        .text;
+    // The L3 reconcile rides the INNER apply — the fan-out rides the inner
+    // replay (one outer index, one inner index, one inner-inner index),
+    // the M28 single-mechanism discipline one level deeper.
+    let inner_apply = text
+        .split("fn apply_item_f")
+        .nth(2)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the inner per-item apply fn is emitted")
+        .to_string();
+    assert!(
+        inner_apply.contains("reconcile_item_f"),
+        "the L3 list reconciles inside the inner replay: {inner_apply}"
+    );
+    // The L3 reconcile addresses the INNER ITEM fragment's own list table
+    // (the per-item-cube state): keyed plan, list_insert with the L3 body
+    // template, and the attach per fresh inner-inner item. The cube trio
+    // precedes the L2 reconcile in emission order (the cube fns join the
+    // free-fn set first), so nth(1) is the L3 reconcile.
+    let cube = text
+        .split("fn reconcile_item_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the cube reconcile fn is emitted")
+        .to_string();
+    assert!(
+        cube.contains("list_insert("),
+        "the L3 list mounts on the inner item fragment's table: {cube}"
+    );
+    assert!(
+        cube.contains(".attach("),
+        "the L3 handler attaches per fresh inner-inner item: {cube}"
+    );
+    assert!(
+        cube.contains("inner_item"),
+        "the L3 reconcile carries the inner item (the per-item-cube surface): {cube}"
+    );
+    // Dispatch rides the index-TRIPLE-addressed fire fn: one outer index,
+    // one inner index, one inner-inner index (prettyplease puts each param
+    // on its own line).
+    assert!(
+        text.contains("pub fn fire_f")
+            && text.contains("outer_index: usize,")
+            && text.contains("inner_index: usize,"),
+        "the L3 fire fn stays index-triple-addressed: {text}"
+    );
+}
