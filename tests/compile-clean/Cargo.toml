@@ -48,6 +48,9 @@ missing_errors_doc = "allow"
 needless_pass_by_value = "allow"
 # Per-dynamic run arms emit one `match`-shaped dispatch per reaction kind.
 single_match = "allow"
+# The ADR-0045 value-tick closure indexes the delivered slice positionally
+# (`vals.get(k)`), keeping the emitted shape uniform across bind positions.
+get_first = "allow"
 # The generated plan loops index templates by construction (§7.5).
 unnecessary_cast = "allow"
 cast_possible_wrap = "allow"
