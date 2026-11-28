@@ -65,10 +65,13 @@ pub trait ComponentUnit: Reactions {
 ///
 /// The variant set is the bind family the protocol carries — an integer or
 /// owned string (the text-bind family), plus the attribute lift's numeric
-/// attribute values. Events, refs and class/style binds stay outside the
-/// protocol: the callback cannot attach parent-owned records (ADR-0024 §4),
-/// and the remaining bind kinds are their own admission lifts, so they keep
-/// the fail-closed denial.
+/// attribute values. The class and style-prop lifts (ADR-0047, ADR-0048)
+/// ride the existing `Str` kind: a class name and a style prop's value are
+/// strings, and the walk-derived positions carry the semantics (hole, key,
+/// prop id). Events, refs, html and whole-object style binds stay outside
+/// the protocol: the callback cannot attach parent-owned records
+/// (ADR-0024 §4), and the remaining kinds are their own admission lifts, so
+/// they keep the fail-closed denial.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FillVal {
     /// An integer bind value (the numeric text-bind family).
