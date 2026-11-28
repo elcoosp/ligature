@@ -1169,11 +1169,20 @@ export function Panel({ flag }) {
 }
 
 #[test]
-fn child_branch_outlet_fill_with_style_bind_stays_denied() {
-    // Boundary of the class lift (ADR-0047): the M31 bullet's last kind —
-    // style binds (StyleProp/Style) — keeps the precise denial until its own
-    // lift; the callback cannot apply a delivered style (the value families
-    // and the const-layout tables are their own protocol).
+fn child_branch_outlet_fill_with_style_prop_bind_compiles_and_delivers() {
+    // The style lift (ADR-0048 — the M31 bullet's LAST kind; the M33 report
+    // carries it: "Style binds in branch-fill content keep the denial …
+    // their delivery spelling is its own protocol (carried, the M31
+    // bullet's last kind)"). The plan's acceptance, pinned for the
+    // STYLE-PROP lift: a per-property style bind inside a branch-outlet
+    // fill COMPILES — the parent evaluates the bind in its prop-pass arm
+    // and delivers the value through the child's per-outlet mirrors
+    // (`FillVal::Str`, the class lift's spelling — a style value is a
+    // string), and the child's branch-mount arm mounts the fill AND writes
+    // the style prop (`set_style_dyn` under the walk-derived prop id — the
+    // same spelling the style run arm writes). Style-OBJECT binds (the
+    // whole-object family) keep the denial until their own delivery
+    // protocol.
     let src = r#"import { Show } from "solid-js";
 export function App() {
   const [on, setOn] = createSignal(true);
@@ -1191,14 +1200,75 @@ export function Panel({ flag }) {
   );
 }
 "#;
-    let module = lig_parse_solid::lower_module(src, "branchfill_style.tsx").expect("lower");
-    let err = lig_codegen::generate_module(&module)
-        .expect_err("style-carrying fill content for a branch outlet stays denied");
+    let module = lig_parse_solid::lower_module(src, "branchfill_style_prop.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    // The parent registers the state-carrying callback and delivers the
+    // evaluated style value through the per-outlet mirrors (the Str
+    // spelling — a style prop's value is a string, §8.1 longhand values).
     assert!(
-        err.to_string().contains(
-            "the branch-fill callback mounts parent statics and applies delivered values only"
-        ),
-        "the precise reason names the protocol boundary: {err}"
+        text.contains("as ::lig_runtime::BranchFill"),
+        "the parent registers the branch-fill callback: {text}"
+    );
+    assert!(
+        text.contains("::lig_runtime::FillVal::Str("),
+        "the prop-pass arm delivers the evaluated style value as a Str value: {text}"
+    );
+    assert!(
+        text.contains("set_fill_vals_f"),
+        "the child exposes the generic per-outlet value setter: {text}"
+    );
+    // The callback's application arm writes the style prop on the fill hole
+    // — the same set_style_dyn spelling the style run arm uses, under the
+    // walk-derived prop id.
+    assert!(
+        text.contains("set_style_dyn(") && text.contains("::lig_runtime::PropVal::Raw("),
+        "the callback arm applies the delivered value as the hole's style prop: {text}"
+    );
+    // The child's branch-mount arm invokes the callback with the current
+    // mirrors; the value-tick reaction re-applies on re-delivery.
+    assert!(
+        text.contains("fill(h, b, &self.fill_vals_f") && text.contains("_BFILL_D"),
+        "the value tick passes the outlet's mirrors: {text}"
+    );
+}
+
+#[test]
+fn child_branch_outlet_fill_with_style_object_bind_stays_denied() {
+    // Boundary of the style lift (ADR-0048): the whole-object style family
+    // (`DynamicKind::Style` — `style={expr}`, a whole dynamic style object)
+    // keeps its precise denial. The object's key set is not walk-derivable
+    // (the delivered-slice layout both ends share requires static
+    // positions), so its delivery spelling is its own protocol — carried,
+    // unstarted. The denial lives at the FRONTEND's slot-content contract
+    // (LIG-E001, the M2 rule: whole-style dynamics inside slot content deny
+    // before codegen), one layer earlier than the codegen backstop — the
+    // boundary moved for the style-prop lift, it did not disappear.
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  const [on, setOn] = createSignal(true);
+  const [styleExpr, setStyleExpr] = createSignal("color: crimson");
+  return (
+    <Panel flag={on()} header={<b style={styleExpr()}>tally</b>} />
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let err = lig_parse_solid::lower_module(src, "branchfill_style_obj.tsx")
+        .expect_err("style-object fill content for a branch outlet stays denied at the frontend");
+    assert!(
+        err.iter().any(|d| {
+            d.code == "LIG-E001"
+                && d.message
+                    .contains("whole-style dynamics inside slot content")
+        }),
+        "the precise frontend reason names the whole-style rule: {err:?}"
     );
 }
 
