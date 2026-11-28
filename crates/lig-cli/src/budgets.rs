@@ -329,7 +329,8 @@ fn samples_for(name: &str) -> usize {
         | "codegen_per_mount_fill_ref"
         | "codegen_per_mount_nested_fill_ref"
         | "codegen_for_event_item_branch"
-        | "codegen_for_event_nested" => 40,
+        | "codegen_for_event_nested"
+        | "codegen_branch_fill_child" => 40,
         "runtime_instantiate"
         | "runtime_update_mask"
         | "runtime_mount_lifecycle"
@@ -418,6 +419,14 @@ fn for_event_item_branch_source(root: &Path) -> String {
 /// committed fixture so the gate and the parity harness share one source.
 fn for_event_nested_source(root: &Path) -> String {
     let path = root.join("fixtures/conformance/for-event-nested/input.solid.tsx");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// The branch-fill fixture (the M29 codegen bench's workload: the child's
+/// fill-callback arm and the props-channel wiring), read from the committed
+/// fixture so the gate and the parity harness share one source.
+fn branch_fill_child_source(root: &Path) -> String {
+    let path = root.join("fixtures/conformance/branch-fill-child/input.solid.tsx");
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
@@ -704,6 +713,14 @@ fn measure(name: &str, root: &Path) -> f64 {
                 black_box(u);
             })
         }
+        "codegen_branch_fill_child" => {
+            let src = branch_fill_child_source(root);
+            let m = lig_parse_solid::lower_module(&src, "branch-fill-child.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
         "codegen_for_composed_content" => {
             let src = for_composed_content_source(root);
             let m = lig_parse_solid::lower_module(&src, "for-composed-content.tsx").expect("lower");
@@ -854,6 +871,7 @@ const REGISTRY: &[&str] = &[
     "codegen_per_mount_nested_fill_ref",
     "codegen_for_event_item_branch",
     "codegen_for_event_nested",
+    "codegen_branch_fill_child",
     "session_compile_counter",
     "session_observe",
     "session_emit_mem",
@@ -1053,8 +1071,9 @@ mod tests {
         // codegen_per_mount_fill_ref, the mount walk's recursive capture
         // walk adds codegen_per_mount_nested_fill_ref, branch-in-item
         // events add codegen_for_event_item_branch, nested-list events add
-        // codegen_for_event_nested), all named, no dupes.
-        assert_eq!(REGISTRY.len(), 33);
+        // codegen_for_event_nested, the branch-mount fill coordination adds
+        // codegen_branch_fill_child), all named, no dupes.
+        assert_eq!(REGISTRY.len(), 34);
         let mut sorted: Vec<_> = REGISTRY.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
