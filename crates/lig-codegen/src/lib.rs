@@ -6049,16 +6049,38 @@ fn emit_item_nested_list_arm(
         ));
     };
     let inner_body = &module.fragments[inner_for.body.get() as usize];
-    if !inner_body.children.is_empty() {
+    // M30: the inner body's own nested list bodies (the cube arms) hang as
+    // its children; any OTHER fragment below the inner body (plain element
+    // children, branch legs) keeps the structural denial — per-item
+    // composition beyond the inner body's own surface and its own nested
+    // lists is the foundation follow-up.
+    let cube_bodies: Vec<FragmentId> = inner_body
+        .dynamics
+        .iter()
+        .filter_map(|d| match &d.kind {
+            DynamicKind::For(f) => Some(f.body),
+            _ => None,
+        })
+        .collect();
+    if inner_body.children.iter().any(|c| !cube_bodies.contains(c)) {
         return Err(CodegenError::Unsupported(
             "structural content inside nested list bodies is not admitted — per-item \
-             composition beyond the inner body's own surface is the foundation follow-up",
+             composition beyond the inner body's own surface and its own nested lists \
+             is the foundation follow-up",
         ));
     }
     // Validate + compile the inner body's OWN surface: scalar binds and
-    // events admit; anything structural keeps the fail-closed discipline —
-    // the nested surface is exactly the inner replay's reach.
+    // events admit; since M30 the body's OWN nested list admits (the cube
+    // arm — the L3 list mounts per inner item inside the inner replay);
+    // anything structural keeps the fail-closed discipline — the nested
+    // surface is exactly the inner replay's reach.
     let mut binds: Vec<proc_macro2::TokenStream> = Vec::new();
+    // M30: the cube reconcile's commit rides the INNER apply — the replay
+    // loop's fan-out re-runs it per inner item per pass (the M28 commit
+    // discipline, one list deeper).
+    let mut inner_commits: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut cube_free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut cube_fire_fns: Vec<proc_macro2::TokenStream> = Vec::new();
     for (ldi, ld) in inner_body.dynamics.iter().enumerate() {
         match &ld.kind {
             DynamicKind::Text
@@ -6077,8 +6099,23 @@ fn emit_item_nested_list_arm(
                 }
             }
             DynamicKind::Event { .. } => {}
+            DynamicKind::For(cube_for) => {
+                let (fns, fires) = emit_item_cube_list_arm(
+                    module,
+                    frags,
+                    prefix,
+                    outer_for,
+                    inner_for,
+                    outer_item_ty,
+                    &inner_item_ty,
+                    cube_for,
+                    ldi,
+                    &mut inner_commits,
+                )?;
+                cube_free_fns.extend(fns);
+                cube_fire_fns.extend(fires);
+            }
             DynamicKind::If(_)
-            | DynamicKind::For(_)
             | DynamicKind::Component(_)
             | DynamicKind::Slot { .. }
             | DynamicKind::Html
@@ -6088,8 +6125,8 @@ fn emit_item_nested_list_arm(
             | DynamicKind::Style => {
                 return Err(CodegenError::Unsupported(
                     "structural dynamics inside nested list bodies are not admitted — \
-                     per-item × per-item composition beyond the inner body's own \
-                     surface is the foundation follow-up",
+                     per-item composition beyond the inner body's own surface and its \
+                     own nested list keeps the fail-closed discipline",
                 ));
             }
         }
@@ -6124,15 +6161,19 @@ fn emit_item_nested_list_arm(
     let unkeyed_event_attaches = item_event_attaches(module, inner_for, &quote!(f), &quote!(i));
     // The inner free fns: reconcile + apply (+ key when keyed). The reconcile
     // addresses the ITEM fragment's list table (`f` — the replay's per-item
-    // fragment), the replay loop re-applies the inner binds per pass.
+    // fragment), the replay loop re-applies the inner binds per pass. The
+    // cube fns (M30) join them, and the inner apply carries the cube
+    // reconcile's commit (the fan-out rides the inner replay).
     let mut free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
     free_fns.push(quote! {
         fn #apply_inner(g: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
                         outer_item: #outer_ty_lit, outer_index: i64,
                         item: #inner_ty_lit, index: i64) {
             #(#binds)*
+            #(#inner_commits)*
         }
     });
+    free_fns.extend(cube_free_fns);
     if let Some(key_id) = inner_for.key {
         let key_expr = module.exprs.get(key_id);
         let key_ty = match key_expr {
@@ -6297,7 +6338,487 @@ fn emit_item_nested_list_arm(
             }
         });
     }
+    fire_fns.extend(cube_fire_fns);
     Ok((free_fns, fire_fns))
+}
+
+/// The per-item cube-list arm (M30, the doubly-nested zone of the E118
+/// discipline): one For dynamic on a NESTED For body, emitted INSIDE the
+/// inner replay — the M28 arm one level deeper. The L3 list mounts per
+/// INNER item — the cube reconcile addresses the INNER ITEM fragment's own
+/// list table (`ensure_list` resolves the L3 For's branch anchor on the
+/// inner body's numbering; each inner item is its own `Fragment`), so the
+/// per-item-cube state is the fragment-per-item itself: one outer index,
+/// one inner index, one inner-inner index, no parallel store (the
+/// recursive teardown disposes the L3 table with the inner item). The L3
+/// body's own scalar binds and events admit (the binds re-apply per replay
+/// pass through the cube apply — the M28 bind discipline one level deeper;
+/// the L3 events attach ONCE per fresh inner-inner item at the cube insert
+/// arm, the M15 attach discipline two levels deeper). The replay call site
+/// is ONE commit in the inner apply (`inner_commits` — the caller folds it
+/// into `apply_item_f{inner_body}`), so the three replay contexts (keyed,
+/// unkeyed, composed) cannot drift — the M27/M28 single-mechanism
+/// discipline.
+///
+/// Returns the cube free fns (the L3 reconcile/apply/key trio, module-level
+/// like the body's own apply fn) and the cube fire fns (one per L3 event
+/// dynamic — index-TRIPLE-addressed dispatch: outer index, inner index,
+/// inner-inner index).
+///
+/// # Errors
+/// Fail-closed on every shape the arm cannot address: state-reading L3
+/// sources/binds/keys (the state→per-item fan-out is the M14 boundary), L3
+/// sources other than the inner item binding (the backend lattice types
+/// the item-bound list only), a list on the L3 body (per-item⁴ keeps the
+/// fail-closed discipline), structural dynamics inside the L3 body, and any
+/// deeper fragment below it (the boundary moves, it does not disappear).
+fn emit_item_cube_list_arm(
+    module: &ViewModule,
+    frags: &[FragInfo],
+    prefix: &str,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    outer_item_ty: &Ty,
+    inner_item_ty: &Ty,
+    cube_for: &lig_ir::fragment::ForIr,
+    di: usize,
+    inner_commits: &mut Vec<proc_macro2::TokenStream>,
+) -> Result<(Vec<proc_macro2::TokenStream>, Vec<proc_macro2::TokenStream>), CodegenError> {
+    if expr_reads_state(module.exprs.get(cube_for.source)) {
+        return Err(CodegenError::Unsupported(
+            "state-reading doubly-nested-list sources need the state-to-per-item fan-out \
+             (the M14 per-item slot-bind boundary) — keep the source item-bound",
+        ));
+    }
+    if let Some(key_id) = cube_for.key
+        && expr_reads_state(module.exprs.get(key_id))
+    {
+        return Err(CodegenError::Unsupported(
+            "state-reading doubly-nested-list keys need the state-to-per-item fan-out \
+             (the M14 per-item slot-bind boundary) — keep the key item-bound",
+        ));
+    }
+    // The L3 item type: the source reads the inner item binding directly
+    // (`each={s}`), so its element type IS the inner item's element type.
+    let cube_item_ty: Ty = match module.exprs.get(cube_for.source) {
+        lig_ir::expr::Expr::Local(l) if *l == inner_for.item => match inner_item_ty {
+            Ty::List(inner) => (**inner).clone(),
+            _ => {
+                return Err(CodegenError::Unsupported(
+                    "the doubly-nested list source must lower to a list — the inner \
+                     item's element type carries the L3 item type",
+                ));
+            }
+        },
+        _ => {
+            return Err(CodegenError::Unsupported(
+                "the doubly-nested list source must read the inner item binding directly \
+                 (item-bound lists only — the backend lattice types the item's element \
+                 list; state-reading sources keep the M14 boundary)",
+            ));
+        }
+    };
+    let inner_body = &module.fragments[inner_for.body.get() as usize];
+    let Some(cube_slot) = branch_slot_of_dynamic(inner_body, di as u32) else {
+        return Err(CodegenError::Unsupported(
+            "doubly-nested dynamic carries no branch anchor slot",
+        ));
+    };
+    let Some(cube_info) = frags.iter().find(|f| f.id == cube_for.body) else {
+        return Err(CodegenError::Unsupported(
+            "doubly-nested body missing from the component tree",
+        ));
+    };
+    let cube_body = &module.fragments[cube_for.body.get() as usize];
+    // M30: the L3 body's own nested list bodies would be the per-item⁴
+    // shape (denied precisely in the dynamics loop below); any OTHER
+    // fragment below the L3 body keeps the structural denial — the
+    // boundary moves, it does not disappear.
+    let cube_sublists: Vec<FragmentId> = cube_body
+        .dynamics
+        .iter()
+        .filter_map(|d| match &d.kind {
+            DynamicKind::For(f) => Some(f.body),
+            _ => None,
+        })
+        .collect();
+    if cube_body
+        .children
+        .iter()
+        .any(|c| !cube_sublists.contains(c))
+    {
+        return Err(CodegenError::Unsupported(
+            "structural content inside doubly-nested list bodies is not admitted — \
+             per-item composition beyond the L3 body's own surface is the \
+             foundation follow-up",
+        ));
+    }
+    // Validate + compile the L3 body's OWN surface: scalar binds and events
+    // admit; ANYTHING structural keeps the fail-closed discipline — a list
+    // on the L3 body is the per-item⁴ boundary, the rest is the M28
+    // structural backstop.
+    let mut binds: Vec<proc_macro2::TokenStream> = Vec::new();
+    for (cdi, cd) in cube_body.dynamics.iter().enumerate() {
+        match &cd.kind {
+            DynamicKind::Text
+            | DynamicKind::Class
+            | DynamicKind::Attr { .. }
+            | DynamicKind::StyleProp { .. } => {
+                if expr_reads_state(module.exprs.get(cd.expr)) {
+                    return Err(CodegenError::Unsupported(
+                        "state-reading binds inside doubly-nested list bodies need the \
+                         state-to-per-item fan-out (the M14 per-item slot-bind \
+                         boundary)",
+                    ));
+                }
+                if let Some(ts) = cube_bind_commit(module, cd, cdi, outer_for, inner_for, cube_for)?
+                {
+                    binds.push(ts);
+                }
+            }
+            DynamicKind::Event { .. } => {}
+            DynamicKind::For(_) => {
+                return Err(CodegenError::Unsupported(
+                    "a list on the doubly-nested body (per-item × per-item × per-item × \
+                     per-item) keeps the fail-closed discipline — the boundary moves, \
+                     it does not disappear",
+                ));
+            }
+            DynamicKind::If(_)
+            | DynamicKind::Component(_)
+            | DynamicKind::Slot { .. }
+            | DynamicKind::Html
+            | DynamicKind::Ref
+            | DynamicKind::Children
+            | DynamicKind::PropPass { .. }
+            | DynamicKind::Style => {
+                return Err(CodegenError::Unsupported(
+                    "structural dynamics inside doubly-nested list bodies are not \
+                     admitted — per-item composition beyond the L3 body's own surface \
+                     keeps the fail-closed discipline",
+                ));
+            }
+        }
+    }
+    let cube_tpl = tpl_ident(prefix, cube_info.template_id);
+    let cube_holes = hole_ident(prefix, cube_info.id.get() as usize);
+    let cube_branches = branch_ident(prefix, cube_info.id.get() as usize);
+    let outer_ty_lit: syn::Type = syn::parse_str(&ty_name(outer_item_ty)).expect("valid item type");
+    let inner_ty_lit: syn::Type = syn::parse_str(&ty_name(inner_item_ty)).expect("valid item type");
+    let cube_ty_lit: syn::Type = syn::parse_str(&ty_name(&cube_item_ty)).expect("valid item type");
+    let apply_cube = syn::Ident::new(
+        &format!("apply_item_f{}", cube_for.body.get()),
+        Span::call_site(),
+    );
+    let reconcile_cube = syn::Ident::new(
+        &format!("reconcile_item_f{}", cube_for.body.get()),
+        Span::call_site(),
+    );
+    let key_cube = syn::Ident::new(
+        &format!("key_of_f{}", cube_for.body.get()),
+        Span::call_site(),
+    );
+    let cube_src = gen_cube_item_expr(module, cube_for.source, outer_for, inner_for, cube_for)?;
+    let slot = cube_slot;
+    // The per-item event attaches (M15, two levels deeper): one attach commit
+    // per event dynamic of the L3 body, emitted inside the cube reconcile's
+    // INSERT arms so every fresh inner-inner item's element gets its handler
+    // record exactly once.
+    let keyed_event_attaches = item_event_attaches(module, cube_for, &quote!(f), &quote!(index));
+    let unkeyed_event_attaches = item_event_attaches(module, cube_for, &quote!(f), &quote!(i));
+    // The cube free fns: reconcile + apply (+ key when keyed). The reconcile
+    // addresses the INNER ITEM fragment's list table (`f` — the inner
+    // replay's per-item fragment), the cube apply re-applies the L3 binds
+    // per pass with ALL THREE items substituted.
+    let mut free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    free_fns.push(quote! {
+        fn #apply_cube(g: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
+                       outer_item: #outer_ty_lit, outer_index: i64,
+                       inner_item: #inner_ty_lit, inner_index: i64,
+                       item: #cube_ty_lit, index: i64) {
+            #(#binds)*
+        }
+    });
+    if let Some(key_id) = cube_for.key {
+        let key_expr = module.exprs.get(key_id);
+        let key_ty = match key_expr {
+            lig_ir::expr::Expr::Local(l) if *l == cube_for.item => cube_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if cube_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == inner_for.item => inner_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if inner_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == outer_for.item => outer_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if outer_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            _ => codegen_ty_of(module, key_expr),
+        };
+        let raw = gen_cube_item_expr(module, key_id, outer_for, inner_for, cube_for)?;
+        let norm = match &key_ty {
+            Ty::Str => quote!(::lig_runtime::key_hash(&(#raw))),
+            Ty::Int | Ty::Float | Ty::Bool => quote!((#raw) as u64),
+            _ => {
+                return Err(CodegenError::Unsupported(
+                    "doubly-nested-list key must lower to a string or number",
+                ));
+            }
+        };
+        free_fns.push(quote! {
+            fn #key_cube(outer_item: #outer_ty_lit, outer_index: i64,
+                         inner_item: #inner_ty_lit, inner_index: i64,
+                         item: #cube_ty_lit, index: i64) -> u64 {
+                #norm
+            }
+        });
+    }
+    if cube_for.key.is_some() {
+        free_fns.push(quote! {
+            fn #reconcile_cube(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
+                               outer_item: #outer_ty_lit, outer_index: i64,
+                               inner_item: #inner_ty_lit, inner_index: i64) {
+                let slot: usize = #slot;
+                let items: ::alloc::vec::Vec<#cube_ty_lit> =
+                    ::core::clone::Clone::clone(&(#cube_src));
+                let old_len = f.list_len(slot);
+                let mut old_keys: ::alloc::vec::Vec<u64> =
+                    ::alloc::vec::Vec::with_capacity(old_len);
+                for i in 0..old_len {
+                    old_keys.push(f.list_key(slot, i).unwrap_or(u64::MAX));
+                }
+                let mut new_keys: ::alloc::vec::Vec<u64> =
+                    ::alloc::vec::Vec::with_capacity(items.len());
+                for (i, it) in items.iter().enumerate() {
+                    new_keys.push(#key_cube(
+                        outer_item.clone(),
+                        outer_index,
+                        inner_item.clone(),
+                        inner_index,
+                        it.clone(),
+                        i as i64,
+                    ));
+                }
+                for step in ::lig_runtime::plan_keyed(&old_keys, &new_keys) {
+                    match step {
+                        ::lig_runtime::SeqOp::Remove { index } => {
+                            f.list_remove(h, slot, index);
+                        }
+                        ::lig_runtime::SeqOp::Move { from, to } => {
+                            f.list_move(h, slot, from, to);
+                        }
+                        ::lig_runtime::SeqOp::Insert { key, index } => {
+                            f.list_insert(
+                                h,
+                                slot,
+                                index,
+                                key,
+                                #cube_tpl,
+                                #cube_holes,
+                                #cube_branches,
+                            );
+                            #keyed_event_attaches
+                        }
+                    }
+                }
+                for (i, it) in items.iter().enumerate() {
+                    if let Some(g) = f.list_item_mut(slot, i) {
+                        #apply_cube(
+                            g,
+                            h,
+                            outer_item.clone(),
+                            outer_index,
+                            inner_item.clone(),
+                            inner_index,
+                            it.clone(),
+                            i as i64,
+                        );
+                    }
+                }
+            }
+        });
+    } else {
+        free_fns.push(quote! {
+            fn #reconcile_cube(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
+                               outer_item: #outer_ty_lit, outer_index: i64,
+                               inner_item: #inner_ty_lit, inner_index: i64) {
+                let slot: usize = #slot;
+                let items: ::alloc::vec::Vec<#cube_ty_lit> =
+                    ::core::clone::Clone::clone(&(#cube_src));
+                let old = f.list_len(slot);
+                let common = old.min(items.len());
+                for i in common..items.len() {
+                    f.list_insert(
+                        h,
+                        slot,
+                        i,
+                        i as u64,
+                        #cube_tpl,
+                        #cube_holes,
+                        #cube_branches,
+                    );
+                    #unkeyed_event_attaches
+                }
+                for i in (common..old).rev() {
+                    f.list_remove(h, slot, i);
+                }
+                for (i, it) in items.iter().enumerate() {
+                    if let Some(g) = f.list_item_mut(slot, i) {
+                        #apply_cube(
+                            g,
+                            h,
+                            outer_item.clone(),
+                            outer_index,
+                            inner_item.clone(),
+                            inner_index,
+                            it.clone(),
+                            i as i64,
+                        );
+                    }
+                }
+            }
+        });
+    }
+    // The replay commit: the cube reconcile rides the INNER apply — the
+    // replay loop's fan-out re-runs it per inner item per pass (the M28
+    // commit discipline, one list deeper).
+    inner_commits.push(quote! {
+        #reconcile_cube(g, h, outer_item.clone(), outer_index, item.clone(), index);
+    });
+    // The cube fire fns: one per event dynamic of the L3 body. Each captures
+    // the payload, re-evaluates ALL THREE sources — the outer source through
+    // `self`, the inner source through the live outer item, the L3 source
+    // through the live inner item — substitutes every item/index into the
+    // handler body, and flushes through the checked front (a stale index
+    // triple is a no-op; a non-converging schedule reports the typed
+    // `CycleError`).
+    let mut fire_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    let outer_src = gen_expr(module, outer_for.source)?;
+    let inner_fire_src = gen_nested_item_expr(module, inner_for.source, outer_for, inner_for)?;
+    for (bdi, bd) in cube_body.dynamics.iter().enumerate() {
+        let DynamicKind::Event { .. } = &bd.kind else {
+            continue;
+        };
+        // A reactionless event never attaches (the insert-arm attaches skip
+        // it too), so it gets no fire fn — one fn per attached event, the
+        // M15 contract.
+        if bd.reaction.is_none() {
+            continue;
+        }
+        let body = gen_cube_item_handler_expr(module, bd.expr, outer_for, inner_for, cube_for)?;
+        let fire = syn::Ident::new(
+            &format!("fire_f{}_d{}", cube_for.body.get(), bdi),
+            Span::call_site(),
+        );
+        fire_fns.push(quote! {
+            /// Per-item dispatch glue for a doubly-nested-list event (M30,
+            /// per-item³): capture the event payload, re-evaluate ALL THREE
+            /// sources — the outer through `self`, the inner through the
+            /// live outer item, the L3 through the live inner item —
+            /// substitute every item/index into the handler body, and flush
+            /// through the checked front — the per-item-cube analogue of the
+            /// body fire fns; a stale index triple returns, and a
+            /// non-converging schedule reports the typed `CycleError`
+            /// (LIG-E401) instead of panicking inside the event.
+            pub fn #fire(&mut self, h: &mut dyn Host, outer_index: usize, inner_index: usize, index: usize, ev: &::lig_runtime::EvData) -> Result<(), ::lig_runtime::CycleError> {
+                self.ev = ev.clone();
+                let outer_items: ::alloc::vec::Vec<#outer_ty_lit> =
+                    ::core::clone::Clone::clone(&(#outer_src));
+                let Some(outer_item) = outer_items.get(outer_index) else {
+                    return Ok(());
+                };
+                let outer_index = outer_index as i64;
+                let outer_item = outer_item.clone();
+                let inner_items: ::alloc::vec::Vec<#inner_ty_lit> =
+                    ::core::clone::Clone::clone(&(#inner_fire_src));
+                let Some(inner_item) = inner_items.get(inner_index) else {
+                    return Ok(());
+                };
+                let inner_index = inner_index as i64;
+                let inner_item = inner_item.clone();
+                let items: ::alloc::vec::Vec<#cube_ty_lit> =
+                    ::core::clone::Clone::clone(&(#cube_src));
+                let Some(item) = items.get(index) else {
+                    return Ok(());
+                };
+                let index = index as i64;
+                #body;
+                ::lig_runtime::flush_checked(self, h)
+            }
+        });
+    }
+    Ok((free_fns, fire_fns))
+}
+
+/// One doubly-nested-list bind commit for the per-item cube-list arm (M30):
+/// the L3 body's scalar dynamics addressed on the INNER-INNER item's
+/// fragment (`g`), with all three item/index pairs substituted — the body's
+/// commit shapes, three borrow levels deeper.
+fn cube_bind_commit(
+    module: &ViewModule,
+    d: &lig_ir::fragment::DynamicIr,
+    di: usize,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+) -> Result<Option<proc_macro2::TokenStream>, CodegenError> {
+    let v = gen_cube_item_expr(module, d.expr, outer_for, inner_for, cube_for)?;
+    Ok(match &d.kind {
+        DynamicKind::Text => {
+            // The three item bindings are the apply fns' `String` params
+            // (deref coerces at `&str`); the index bindings are `i64` and
+            // must stringify; parent-state reads follow their declared type
+            // (and are denied upstream — the L3 surface is item-scoped).
+            let is_str = match module.exprs.get(d.expr) {
+                lig_ir::expr::Expr::Local(l)
+                    if *l == cube_for.item || *l == inner_for.item || *l == outer_for.item =>
+                {
+                    true
+                }
+                lig_ir::expr::Expr::Local(l) if cube_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if inner_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if outer_for.index.is_some_and(|ix| ix == *l) => false,
+                other => matches!(
+                    codegen_ty_of(module, other),
+                    Ty::Str | Ty::List(_) | Ty::Bool
+                ),
+            };
+            if is_str {
+                Some(quote! { g.set_text(h, #di, &(#v)); })
+            } else {
+                Some(quote! {
+                    {
+                        let mut buf = [0u8; 20];
+                        g.set_text(h, #di, ::lig_runtime::format_i64(&mut buf, #v));
+                    }
+                })
+            }
+        }
+        DynamicKind::Class => Some(quote! { g.set_class(h, #di, Some(&(#v))); }),
+        DynamicKind::Attr { key } => {
+            let key_lit = syn::LitStr::new(module.strings.get(*key), Span::call_site());
+            let is_str = matches!(
+                codegen_ty_of(module, module.exprs.get(d.expr)),
+                Ty::Str | Ty::List(_) | Ty::Bool
+            );
+            if is_str {
+                Some(quote! {
+                    g.set_attr(h, #di, #key_lit, Some(::lig_runtime::AttrVal::Str(&(#v))));
+                })
+            } else {
+                Some(quote! {
+                    g.set_attr(
+                        h,
+                        #di,
+                        #key_lit,
+                        Some(::lig_runtime::AttrVal::Num((#v) as f64)),
+                    );
+                })
+            }
+        }
+        DynamicKind::StyleProp { prop } => {
+            let prop_id = prop.get();
+            Some(quote! {
+                g.set_style_dyn(h, #di, &[(#prop_id, ::lig_runtime::PropVal::Raw(&(#v)))]);
+            })
+        }
+        _ => None,
+    })
 }
 
 /// `gen_expr` with `item`/`index` locals resolved (item bodies see the item
@@ -6317,8 +6838,10 @@ fn gen_item_expr(
         &ExprCtx {
             item_scope: Some((for_ir.item, for_ir.index)),
             outer_scope: None,
+            inner_scope: None,
             clone_item: false,
             clone_outer: false,
+            clone_inner: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -6339,8 +6862,10 @@ fn gen_item_handler_expr(
         &ExprCtx {
             item_scope: Some((for_ir.item, for_ir.index)),
             outer_scope: None,
+            inner_scope: None,
             clone_item: true,
             clone_outer: false,
+            clone_inner: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -6363,8 +6888,10 @@ fn gen_nested_item_expr(
         &ExprCtx {
             item_scope: Some((inner_for.item, inner_for.index)),
             outer_scope: Some((outer_for.item, outer_for.index)),
+            inner_scope: None,
             clone_item: false,
             clone_outer: false,
+            clone_inner: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -6385,8 +6912,64 @@ fn gen_nested_item_handler_expr(
         &ExprCtx {
             item_scope: Some((inner_for.item, inner_for.index)),
             outer_scope: Some((outer_for.item, outer_for.index)),
+            inner_scope: None,
             clone_item: true,
             clone_outer: true,
+            clone_inner: false,
+            state_recv: StateRecv::SelfField,
+        },
+    )
+}
+
+/// `gen_expr` with ALL THREE list scopes resolved (M30, per-item³): the
+/// cube body's binds see the L3 list's `item`/`index` params, the middle
+/// list's `inner_item`/`inner_index` params, and the enclosing list's
+/// `outer_item`/`outer_index` params — the L3 source, binds and keys close
+/// over both enclosing items (the per-item-cube surface). Parent state
+/// reads take the replay's `s_<field>` params (state-reading L3 surface is
+/// denied upstream).
+fn gen_cube_item_expr(
+    module: &ViewModule,
+    id: ExprId,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+) -> Result<proc_macro2::TokenStream, CodegenError> {
+    gen_expr_ctx(
+        module,
+        id,
+        &ExprCtx {
+            item_scope: Some((cube_for.item, cube_for.index)),
+            outer_scope: Some((outer_for.item, outer_for.index)),
+            inner_scope: Some((inner_for.item, inner_for.index)),
+            clone_item: false,
+            clone_outer: false,
+            clone_inner: false,
+            state_recv: StateRecv::SParams,
+        },
+    )
+}
+
+/// `gen_expr` for a CUBE per-item HANDLER body (M30): all three scopes
+/// substitute at every nesting level on the `self` receiver, every item
+/// clones per reference (a handler may read any of them twice).
+fn gen_cube_item_handler_expr(
+    module: &ViewModule,
+    id: ExprId,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+) -> Result<proc_macro2::TokenStream, CodegenError> {
+    gen_expr_ctx(
+        module,
+        id,
+        &ExprCtx {
+            item_scope: Some((cube_for.item, cube_for.index)),
+            outer_scope: Some((outer_for.item, outer_for.index)),
+            inner_scope: Some((inner_for.item, inner_for.index)),
+            clone_item: true,
+            clone_outer: true,
+            clone_inner: true,
             state_recv: StateRecv::SelfField,
         },
     )
