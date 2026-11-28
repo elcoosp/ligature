@@ -264,6 +264,37 @@ fn bench_codegen_branch_fill_child(c: &mut Criterion) {
     });
 }
 
+/// Lower the attribute branch-fill fixture once (ADR-0046: the attribute
+/// lift for branch-fill content — the attr-bind delivery spelling, the
+/// per-outlet mirrors and the `set_attr` application arms ride
+/// generate_module).
+fn bench_codegen_branch_fill_attr(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/branch-fill-attr/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "branch-fill-attr.tsx").expect("fixture lowers");
+    c.bench_function("codegen/branch-fill-attr", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("branch-fill-attr codegens");
+        });
+    });
+}
+
+/// Lower the class branch-fill fixture once (ADR-0047: the class lift for
+/// branch-fill content — the class-bind delivery spelling, the per-outlet
+/// mirrors and the `set_class` application arm ride generate_module).
+fn bench_codegen_branch_fill_class(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/branch-fill-class/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "branch-fill-class.tsx").expect("fixture lowers");
+    c.bench_function("codegen/branch-fill-class", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("branch-fill-class codegens");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_codegen,
@@ -282,6 +313,8 @@ criterion_group!(
     bench_codegen_for_event_nested,
     bench_codegen_for_event_cube,
     bench_codegen_branch_fill_child,
-    bench_codegen_branch_fill_reactive
+    bench_codegen_branch_fill_reactive,
+    bench_codegen_branch_fill_attr,
+    bench_codegen_branch_fill_class
 );
 criterion_main!(benches);
