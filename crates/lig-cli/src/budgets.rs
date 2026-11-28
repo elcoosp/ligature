@@ -331,7 +331,8 @@ fn samples_for(name: &str) -> usize {
         | "codegen_for_event_item_branch"
         | "codegen_for_event_nested"
         | "codegen_for_event_cube"
-        | "codegen_branch_fill_child" => 40,
+        | "codegen_branch_fill_child"
+        | "codegen_branch_fill_reactive" => 40,
         "runtime_instantiate"
         | "runtime_update_mask"
         | "runtime_mount_lifecycle"
@@ -437,6 +438,11 @@ fn for_event_cube_source(root: &Path) -> String {
 /// fixture so the gate and the parity harness share one source.
 fn branch_fill_child_source(root: &Path) -> String {
     let path = root.join("fixtures/conformance/branch-fill-child/input.solid.tsx");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+fn branch_fill_reactive_source(root: &Path) -> String {
+    let path = root.join("fixtures/conformance/branch-fill-reactive/input.solid.tsx");
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
@@ -739,6 +745,14 @@ fn measure(name: &str, root: &Path) -> f64 {
                 black_box(u);
             })
         }
+        "codegen_branch_fill_reactive" => {
+            let src = branch_fill_reactive_source(root);
+            let m = lig_parse_solid::lower_module(&src, "branch-fill-reactive.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
         "codegen_for_composed_content" => {
             let src = for_composed_content_source(root);
             let m = lig_parse_solid::lower_module(&src, "for-composed-content.tsx").expect("lower");
@@ -891,6 +905,7 @@ const REGISTRY: &[&str] = &[
     "codegen_for_event_nested",
     "codegen_for_event_cube",
     "codegen_branch_fill_child",
+    "codegen_branch_fill_reactive",
     "session_compile_counter",
     "session_observe",
     "session_emit_mem",
@@ -1093,7 +1108,7 @@ mod tests {
         // codegen_for_event_nested, the branch-mount fill coordination adds
         // codegen_branch_fill_child, the cube-list zone lifts with
         // codegen_for_event_cube), all named, no dupes.
-        assert_eq!(REGISTRY.len(), 35);
+        assert_eq!(REGISTRY.len(), 36);
         let mut sorted: Vec<_> = REGISTRY.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
