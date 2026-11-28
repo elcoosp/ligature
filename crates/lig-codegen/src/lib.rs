@@ -2008,7 +2008,8 @@ fn generate_component_pieces(
                                     items.push(match bind {
                                         FillBind::Text { is_str: true }
                                         | FillBind::Attr { is_str: true, .. }
-                                        | FillBind::Class => quote! {
+                                        | FillBind::Class
+                                        | FillBind::StyleProp { .. } => quote! {
                                             ::lig_runtime::FillVal::Str(#delivered_str)
                                         },
                                         FillBind::Text { is_str: false } => {
@@ -3156,11 +3157,14 @@ fn subtree_is_static(module: &ViewModule, frag_id: FragmentId) -> bool {
 
 /// Whether a fragment subtree's only dynamics are binds the delivered-value
 /// channel carries (ADR-0045, the reactive branch-fill admission; grown by
-/// the attribute lift, ADR-0046, and the class lift, ADR-0047): text binds,
-/// dynamic attributes and dynamic classes — all are "parent evaluates, the
-/// value crosses as data" shapes the callback applies from a delivered
-/// [`FillVal`]. Events, refs and style binds (anything the callback cannot
-/// apply from a delivered value) keep the fail-closed denial.
+/// the attribute lift, ADR-0046, the class lift, ADR-0047, and the style
+/// lift, ADR-0048): text binds, dynamic attributes, dynamic classes and
+/// dynamic style properties — all are "parent evaluates, the value crosses
+/// as data" shapes the callback applies from a delivered [`FillVal`]. A
+/// style prop's value is a string (§8.1 longhand values), so it rides the
+/// existing `Str` kind with the walk-derived prop id. Events, refs, html
+/// and whole-object style binds (anything the callback cannot apply from a
+/// delivered value) keep the fail-closed denial.
 fn subtree_binds_only(module: &ViewModule, frag_id: FragmentId) -> bool {
     let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
         return false;
@@ -3168,7 +3172,10 @@ fn subtree_binds_only(module: &ViewModule, frag_id: FragmentId) -> bool {
     frag.dynamics.iter().all(|d| {
         matches!(
             d.kind,
-            DynamicKind::Text | DynamicKind::Attr { .. } | DynamicKind::Class
+            DynamicKind::Text
+                | DynamicKind::Attr { .. }
+                | DynamicKind::Class
+                | DynamicKind::StyleProp { .. }
         )
     }) && frag.children.iter().all(|&c| subtree_binds_only(module, c))
 }
@@ -3207,6 +3214,15 @@ enum FillBind {
     /// A dynamic class (the class lift, ADR-0047): the value writes the
     /// hole's class name.
     Class,
+    /// A dynamic style property (the style lift, ADR-0048): the value writes
+    /// the hole's style prop under its key (`set_style_dyn`, the style run
+    /// arm's spelling). The KEY never crosses the channel — the
+    /// walk-derived positions carry it, exactly the attribute lift's
+    /// discipline.
+    StyleProp {
+        /// The property name (the strings table id).
+        prop: StrId,
+    },
 }
 
 /// The delivered binds of a fill subtree, in delivery order: a pre-order walk
@@ -3238,6 +3254,7 @@ fn fill_deliver_binds_into(
                 is_str: value_kind(module, module.exprs.get(d.expr)) == ValueKind::Str,
             },
             DynamicKind::Class => FillBind::Class,
+            DynamicKind::StyleProp { prop } => FillBind::StyleProp { prop: *prop },
             _ => continue,
         };
         out.push((di, bind, d.expr));
@@ -3468,6 +3485,23 @@ fn child_props_arg(
                         }
                     }
                 },
+                FillBind::StyleProp { prop } => {
+                    let prop_id = prop.get();
+                    quote! {
+                        if let ::core::option::Option::Some(
+                            ::lig_runtime::FillVal::Str(s),
+                        ) = vals.get(#k)
+                        {
+                            if let ::core::option::Option::Some(f) = b.slot_fill_mut(#odi) {
+                                f.set_style_dyn(
+                                    h,
+                                    #hole,
+                                    &[(#prop_id, ::lig_runtime::PropVal::Raw(s))],
+                                );
+                            }
+                        }
+                    }
+                },
             }
         });
         if binds.is_empty() {
@@ -3671,8 +3705,9 @@ fn build_content_ctx(
                             "fill content for a child-side branch outlet carries reactions \
                              the protocol does not carry; the branch-fill callback mounts \
                              parent statics and applies delivered values only — parent-authored \
-                             events, refs and style binds keep the fail-closed \
-                             denial (the coordination carries no parent state)",
+                             events and html keep the fail-closed denial (the coordination \
+                             carries no parent state; whole-style slot content denies at \
+                             the frontend, LIG-E001)",
                         ));
                     }
                     None => {
