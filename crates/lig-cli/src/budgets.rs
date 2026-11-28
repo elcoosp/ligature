@@ -332,7 +332,9 @@ fn samples_for(name: &str) -> usize {
         | "codegen_for_event_nested"
         | "codegen_for_event_cube"
         | "codegen_branch_fill_child"
-        | "codegen_branch_fill_reactive" => 40,
+        | "codegen_branch_fill_reactive"
+        | "codegen_branch_fill_attr"
+        | "codegen_branch_fill_class" => 40,
         "runtime_instantiate"
         | "runtime_update_mask"
         | "runtime_mount_lifecycle"
@@ -443,6 +445,24 @@ fn branch_fill_child_source(root: &Path) -> String {
 
 fn branch_fill_reactive_source(root: &Path) -> String {
     let path = root.join("fixtures/conformance/branch-fill-reactive/input.solid.tsx");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// The attribute branch-fill fixture (the M32 codegen bench's workload: the
+/// attribute lift's delivered-value prop-pass arm and the `set_attr`
+/// application arm), read from the committed fixture so the gate and the
+/// parity harness share one source.
+fn branch_fill_attr_source(root: &Path) -> String {
+    let path = root.join("fixtures/conformance/branch-fill-attr/input.solid.tsx");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// The class branch-fill fixture (the M33 codegen bench's workload: the
+/// class lift's delivered-value prop-pass arm and the `set_class`
+/// application arm), read from the committed fixture so the gate and the
+/// parity harness share one source.
+fn branch_fill_class_source(root: &Path) -> String {
+    let path = root.join("fixtures/conformance/branch-fill-class/input.solid.tsx");
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
@@ -753,6 +773,22 @@ fn measure(name: &str, root: &Path) -> f64 {
                 black_box(u);
             })
         }
+        "codegen_branch_fill_attr" => {
+            let src = branch_fill_attr_source(root);
+            let m = lig_parse_solid::lower_module(&src, "branch-fill-attr.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
+        "codegen_branch_fill_class" => {
+            let src = branch_fill_class_source(root);
+            let m = lig_parse_solid::lower_module(&src, "branch-fill-class.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
         "codegen_for_composed_content" => {
             let src = for_composed_content_source(root);
             let m = lig_parse_solid::lower_module(&src, "for-composed-content.tsx").expect("lower");
@@ -906,6 +942,8 @@ const REGISTRY: &[&str] = &[
     "codegen_for_event_cube",
     "codegen_branch_fill_child",
     "codegen_branch_fill_reactive",
+    "codegen_branch_fill_attr",
+    "codegen_branch_fill_class",
     "session_compile_counter",
     "session_observe",
     "session_emit_mem",
@@ -1107,8 +1145,11 @@ mod tests {
         // events add codegen_for_event_item_branch, nested-list events add
         // codegen_for_event_nested, the branch-mount fill coordination adds
         // codegen_branch_fill_child, the cube-list zone lifts with
-        // codegen_for_event_cube), all named, no dupes.
-        assert_eq!(REGISTRY.len(), 36);
+        // codegen_for_event_cube, the state-carrying branch-fill protocol
+        // adds codegen_branch_fill_reactive, the attribute lift adds
+        // codegen_branch_fill_attr, the class lift adds
+        // codegen_branch_fill_class), all named, no dupes.
+        assert_eq!(REGISTRY.len(), 38);
         let mut sorted: Vec<_> = REGISTRY.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
