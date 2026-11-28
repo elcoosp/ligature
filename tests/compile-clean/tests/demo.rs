@@ -3,11 +3,11 @@
 //! compile-clean fixture run end-to-end.
 
 use compile_clean::{
-    component_use, counter, dynamic_style, effect_multi, event_object, for_composed_content,
-    for_event, for_event_composed, for_event_item_branch, for_event_nested, for_keyed, for_list,
-    list_component, list_slot, per_mount_fill_ref, per_mount_nested_fill_ref, show_else,
-    slots_branch_component, slots_branch_outlet, slots_component, slots_dynamic, slots_named,
-    slots_nested, slots_structural, template_ref, v_model,
+    branch_fill_child, component_use, counter, dynamic_style, effect_multi, event_object,
+    for_composed_content, for_event, for_event_composed, for_event_item_branch, for_event_nested,
+    for_keyed, for_list, list_component, list_slot, per_mount_fill_ref, per_mount_nested_fill_ref,
+    show_else, slots_branch_component, slots_branch_outlet, slots_component, slots_dynamic,
+    slots_named, slots_nested, slots_structural, template_ref, v_model,
 };
 use lig_runtime::{EvData, SlotOrigin, key_hash};
 use mock_host::{Commit, MockHost};
@@ -1543,5 +1543,79 @@ fn nested_list_events_mount_and_dispatch_per_item_square() {
     assert_eq!(
         app.picked, "again",
         "the fresh item's handler dispatches the live pair"
+    );
+}
+
+/// The M29 branch-fill coordination contract, end to end: a use-site fill
+/// for an outlet inside the CHILD's own Show branch mounts at branch-mount
+/// time through the registered `BranchFill` callback — the callback rides
+/// the child's props (so it exists before the child's init flush), the
+/// child's mounting arm invokes it INSTEAD of the fallback, a branch cycle
+/// tears the fill down with the branch and re-invokes it on the fresh mount,
+/// and the unfilled twin keeps the outlet's own fallback.
+#[test]
+fn branch_fill_child_mounts_the_fill_per_branch_mount() {
+    let mut h = MockHost::new();
+    let mut app = branch_fill_child::App::build(&mut h, branch_fill_child::AppProps::default());
+    // Use 1 fills `header`; use 2 does not. The branch mounts at build
+    // (on = true): the fill lives on the filled panel's BRANCH slot table
+    // (the child mounted it through the callback during its own build), the
+    // fallback on the twin's.
+    let filled = app.panel.frag.branch(0).expect("branch mounted at build");
+    assert_eq!(
+        filled.slot_origin(0),
+        Some(SlotOrigin::Fill),
+        "the registered callback mounted the fill at branch mount"
+    );
+    assert!(
+        filled.slot_fallback(0).is_none(),
+        "the fallback yielded to the fill"
+    );
+    let bare = app.panel_2.frag.branch(0).expect("branch mounted at build");
+    assert_eq!(
+        bare.slot_origin(0),
+        Some(SlotOrigin::Fallback),
+        "the unfilled outlet keeps its fallback"
+    );
+    // The parent-authored statics rendered: one SetText per static text —
+    // the fill's "filled" on the child's branch, the twin's "fallback".
+    let texts = h.count_kind("SetText");
+    let creates = h.count_kind("Create");
+    // Branch cycle on the filled panel: the unmount disposes the branch and
+    // the fill mounted into it (teardown walks the branch's slots); the
+    // remount re-invokes the callback and the fill comes back on the fresh
+    // branch.
+    app.panel.set_on(false);
+    lig_runtime::flush(&mut app.panel, &mut h);
+    assert!(!app.panel.frag.branch_is(0), "the branch unmounted");
+    let destroyed = h.count_kind("Destroy");
+    assert!(
+        destroyed > 0,
+        "the branch and its fill were torn down with it"
+    );
+    app.panel.set_on(true);
+    lig_runtime::flush(&mut app.panel, &mut h);
+    let remounted = app.panel.frag.branch(0).expect("branch remounted");
+    assert_eq!(
+        remounted.slot_origin(0),
+        Some(SlotOrigin::Fill),
+        "the callback re-mounts the fill on the fresh branch"
+    );
+    assert_eq!(
+        h.count_kind("Create"),
+        creates + destroyed,
+        "the remount rebuilt exactly the surface the unmount destroyed"
+    );
+    assert_eq!(
+        h.count_kind("SetText"),
+        texts + 1,
+        "the fresh fill re-instantiated its static text"
+    );
+    // The twin rode the whole cycle untouched.
+    let bare = app.panel_2.frag.branch(0).expect("twin branch mounted");
+    assert_eq!(
+        bare.slot_origin(0),
+        Some(SlotOrigin::Fallback),
+        "the unfilled twin's fallback is untouched"
     );
 }
