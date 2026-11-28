@@ -295,3 +295,13 @@ name = "codegen_branch_fill_child"
 metric = "time"
 budget = 3800.0
 note = "M29 reference median 758.8 µs (codegen/branch-fill-child bench, release, Linux x86_64; the fill-callback arm and the props-channel wiring ride generate_module); ≈5.0× headroom"
+
+# Codegen over the cube-list surface (M30): the per-item³ mount — the L3
+# reconcile called from the inner replay, the L3 keyed plan on the inner item
+# fragment's own list table, and the index-triple fire fns ride
+# generate_module.
+[[budget]]
+name = "codegen_for_event_cube"
+metric = "time"
+budget = 7000.0
+note = "M30 reference median 1391.5 µs (codegen/for-event-cube bench, release, Linux x86_64; the cube reconcile + apply + key trio and the index-triple fire fn ride generate_module); ≈5.0× headroom"
