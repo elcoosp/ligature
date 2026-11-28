@@ -224,7 +224,7 @@ fn generate_component_pieces(
     let Some(root) = module.component_root(component) else {
         return Err(CodegenError::Unsupported("missing component root"));
     };
-    let schedule = build_schedule(module, root).map_err(CodegenError::Schedule)?;
+    let mut schedule = build_schedule(module, root).map_err(CodegenError::Schedule)?;
 
     let struct_name = syn::Ident::new(&sanitize(module.strings.get(decl.name)), Span::call_site());
     let prefix = format!("{struct_name}_");
@@ -232,6 +232,106 @@ fn generate_component_pieces(
     // --- fragments -----------------------------------------------------------
     let frags = collect_frag_infos(module, root);
     let root_info = &frags[0];
+
+    // --- child component instances (fields + build) --------------------------------
+    let mut component_uses = collect_component_uses(module, root);
+    // Per-use child field names: a component used once keeps its base name;
+    // further uses get a numbered suffix so every use site addresses its own
+    // instance (§7.4 slot fills mount per use). The traversal is sorted, so
+    // the numbering is deterministic (D-8).
+    let mut seen_child_fields: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for use_site in &mut component_uses {
+        let base = use_site.field.clone();
+        if seen_child_fields.insert(base.clone()) {
+            continue;
+        }
+        let mut n = 2usize;
+        loop {
+            let candidate = format!("{base}_{n}");
+            if seen_child_fields.insert(candidate.clone()) {
+                use_site.field = candidate;
+                break;
+            }
+            n += 1;
+        }
+    }
+    let component_field_map: HashMap<(u32, u32), String> = component_uses
+        .iter()
+        .map(|u| ((u.owner.get(), u.dyn_idx), u.field.clone()))
+        .collect();
+
+    // ADR-0045: the fill fragments wired to branch-internal outlets (static
+    // or reactive) mount through the child's branch-mount arm, not the
+    // parent's run dispatch — their bind reactions get no parent run arms
+    // (the M15 armless precedent: scheduled, never dispatched) and their
+    // delivered values ride the use site's Component reaction instead.
+    let branch_fill_frag_ids: HashSet<u32> = component_uses
+        .iter()
+        .filter_map(|u| {
+            let child_root = module.component_root(ComponentId::new(u.comp_idx as u32))?;
+            let consumed = collect_reachable_outlet_names(module, child_root);
+            let outlets = collect_branch_outlets(module, child_root);
+            let mut ids = Vec::new();
+            for s in &u.ir.slots {
+                let Some(fb) = s.fallback else {
+                    continue;
+                };
+                if consumed.contains(&s.name) {
+                    continue;
+                }
+                if outlets.iter().any(|o| o.name == s.name) {
+                    ids.push(fb.get());
+                }
+            }
+            Some(ids)
+        })
+        .flatten()
+        .collect();
+    // ADR-0045: the delivered bind expressions' state reads join each use
+    // site's Component reaction reader masks — the delivery must re-run when
+    // the parent state its values evaluate changes (the setters mark the
+    // readers; the delivery rides the same bit).
+    for use_site in &component_uses {
+        let Some(child_root) = module.component_root(ComponentId::new(use_site.comp_idx as u32))
+        else {
+            continue;
+        };
+        let consumed = collect_reachable_outlet_names(module, child_root);
+        let outlets = collect_branch_outlets(module, child_root);
+        for s in &use_site.ir.slots {
+            let Some(fb) = s.fallback else {
+                continue;
+            };
+            if consumed.contains(&s.name) {
+                continue;
+            }
+            if !outlets.iter().any(|o| o.name == s.name) {
+                continue;
+            }
+            if subtree_is_static(module, fb) || !subtree_binds_only(module, fb) {
+                continue;
+            }
+            let Some(rx_id) = module.reactions.iter().position(|r| {
+                r.owner == use_site.owner
+                    && matches!(r.kind, ReactionKind::Bind { dynamic } if dynamic == use_site.dyn_idx)
+            }) else {
+                continue;
+            };
+            let mut frag_ids = Vec::new();
+            collect_subtree_ids(module, fb, &mut frag_ids);
+            for field in module
+                .reactions
+                .iter()
+                .filter(|r| frag_ids.contains(&r.owner))
+                .flat_map(|r| r.reads.iter().copied())
+            {
+                *schedule.field_readers.entry(field).or_insert(0) |= 1u64 << rx_id;
+                if rx_id >= 64 {
+                    *schedule.field_readers_hi.entry(field).or_insert(0) |= 1u64 << (rx_id - 64);
+                }
+            }
+        }
+    }
 
     // --- templates (deduped by template id, BTree order = deterministic) ----
     let mut template_ids: Vec<usize> = frags.iter().map(|f| f.template_id).collect();
@@ -310,6 +410,7 @@ fn generate_component_pieces(
                 && !for_bodies.contains(&r.owner)
                 && !for_body_slot_fallbacks.contains(&r.owner)
                 && !for_body_item_legs.contains(&r.owner)
+                && !branch_fill_frag_ids.contains(&r.owner.get())
         })
         .map(|(id, r)| RxInfo {
             id,
@@ -318,11 +419,48 @@ fn generate_component_pieces(
         })
         .collect();
     let n_reactions = rxs.len();
-    let max_rx_id = rxs.iter().map(|r| r.id).max().map_or(0, |m| m + 1);
+
+    // ADR-0045 (the state-carrying branch-fill protocol): one value-tick
+    // reaction per branch-internal outlet on the component's OWN tree. The
+    // outlet's value mirrors are runtime state (the parent delivers through
+    // the generated setter), so re-delivery re-applies through the schedule:
+    // the tick resolves the outlet's branch and hands the current values to
+    // the registered callback. Ids continue after the IR reactions (the
+    // dirty bits ARE global reaction ids); the flip arm marks the tick on
+    // mount, the setter marks it on delivery.
+    let branch_outlets = collect_branch_outlets(module, root);
+    let tick_base = module.reactions.len();
+    let branch_fill_ticks: Vec<(usize, &BranchOutlet)> = branch_outlets
+        .iter()
+        .enumerate()
+        .map(|(k, o)| (tick_base + k, o))
+        .collect();
+    let branch_fill_tick_ids: HashMap<(u32, u32, u32, u32), usize> = branch_fill_ticks
+        .iter()
+        .map(|(id, o)| {
+            (
+                (o.owner, o.dyn_idx as u32, o.leg as u32, o.outlet as u32),
+                *id,
+            )
+        })
+        .collect();
+    let n_reactions_total = n_reactions + branch_outlets.len();
+    // The writes arrays cover every scheduled id: the filtered reactions'
+    // max, plus the tick ids when the component carries branch outlets (a
+    // unit without outlets keeps its byte-identical sizing, D-8).
+    let filtered_max = rxs.iter().map(|r| r.id).max().map_or(0, |m| m + 1);
+    let max_rx_id = if branch_outlets.is_empty() {
+        filtered_max
+    } else {
+        filtered_max.max(tick_base + branch_outlets.len())
+    };
 
     // --- SCHEDULE + WRITES -----------------------------------------------------
     let schedule_items = {
-        let order: Vec<u8> = schedule.order.iter().map(|r| r.get() as u8).collect();
+        let mut order: Vec<u8> = schedule.order.iter().map(|r| r.get() as u8).collect();
+        // ADR-0045: the value ticks run last in a pass — after the branch
+        // reactions that may have (re)mounted the outlet's fill.
+        order.extend(branch_fill_ticks.iter().map(|(id, _)| *id as u8));
         let writes: Vec<u64> = (0..max_rx_id)
             .map(|i| schedule.reaction_writes.get(i).copied().unwrap_or(0))
             .collect();
@@ -410,31 +548,8 @@ fn generate_component_pieces(
     struct_fields.push(quote! { pub frag: ::lig_runtime::Fragment });
 
     // --- child component instances (fields + build) --------------------------------
-    let mut component_uses = collect_component_uses(module, root);
-    // Per-use child field names: a component used once keeps its base name;
-    // further uses get a numbered suffix so every use site addresses its own
-    // instance (§7.4 slot fills mount per use). The traversal is sorted, so
-    // the numbering is deterministic (D-8).
-    let mut seen_child_fields: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for use_site in &mut component_uses {
-        let base = use_site.field.clone();
-        if seen_child_fields.insert(base.clone()) {
-            continue;
-        }
-        let mut n = 2usize;
-        loop {
-            let candidate = format!("{base}_{n}");
-            if seen_child_fields.insert(candidate.clone()) {
-                use_site.field = candidate;
-                break;
-            }
-            n += 1;
-        }
-    }
-    let component_field_map: HashMap<(u32, u32), String> = component_uses
-        .iter()
-        .map(|u| ((u.owner.get(), u.dyn_idx), u.field.clone()))
-        .collect();
+    // (moved above the reaction walk — the ADR-0045 exclusion set and the
+    // delivery-reader join need the use sites before both)
     // Slot-content addressing contexts (M7, two-sided walk in M9): fills of
     // every use site (matched against the child's root outlets, the child's
     // own fallback contents, and the use site's own fill contents) and this
@@ -566,14 +681,22 @@ fn generate_component_pieces(
     // parent-authored mount in its build (or the per-mount rebuild); the
     // child's branch-mount arm invokes whichever callbacks are registered.
     // `None` — an outlet no use site fills — leaves the M10 fallback mount
-    // byte-for-behavior.
-    for outlet in collect_branch_outlets(module, root) {
-        let fname = syn::Ident::new(&fill_field_name(&outlet), Span::call_site());
+    // byte-for-behavior. ADR-0045: each outlet also carries its value
+    // mirrors (`Vec<FillVal>`, empty until the parent delivers) — the
+    // state-carrying channel the callback applies per mount and per
+    // value-tick.
+    for outlet in &branch_outlets {
+        let fname = syn::Ident::new(&fill_field_name(outlet), Span::call_site());
         struct_fields.push(quote! { #fname: ::core::option::Option<::lig_runtime::BranchFill> });
         // M29: the callbacks ride the props channel — set from the use
         // site's props argument BEFORE the init flush, so the build-time
         // branch mount mounts the fill, not the fallback.
         init_fields.push(quote! { #fname: props.#fname });
+        // ADR-0045: the outlet's value mirrors — runtime state, delivered
+        // through the generated setter (the only write path), never props.
+        let vname = syn::Ident::new(&fill_vals_field_name(outlet), Span::call_site());
+        struct_fields.push(quote! { #vname: ::alloc::vec::Vec<::lig_runtime::FillVal> });
+        init_fields.push(quote! { #vname: ::alloc::vec::Vec::new() });
     }
 
     // --- run arms -------------------------------------------------------------
@@ -812,6 +935,11 @@ fn generate_component_pieces(
                         let mut leg_assembly: Vec<Vec<proc_macro2::TokenStream>> =
                             leg_frag_irs.iter().map(|_| Vec::new()).collect();
                         let mut leg_assembly_masks: Vec<u64> =
+                            leg_frag_irs.iter().map(|_| 0u64).collect();
+                        // ADR-0045: the value-tick bits join the mount marks
+                        // like the assembly masks — the spill word carries
+                        // ticks past the low word (ids 64..128, bits id − 64).
+                        let mut leg_assembly_masks_hi: Vec<u64> =
                             leg_frag_irs.iter().map(|_| 0u64).collect();
                         let mut leg_rebuilds: Vec<Vec<proc_macro2::TokenStream>> =
                             leg_frag_irs.iter().map(|_| Vec::new()).collect();
@@ -1209,21 +1337,42 @@ fn generate_component_pieces(
                                             // the outlet at branch-mount
                                             // time.
                                             None if use_site.is_none() => {
+                                                let outlet = BranchOutlet {
+                                                    owner: rx.decl.owner.get(),
+                                                    dyn_idx: dynamic as usize,
+                                                    leg: li,
+                                                    outlet: di,
+                                                    name: *slot_name,
+                                                };
                                                 let fillfield = syn::Ident::new(
-                                                    &fill_field_name(&BranchOutlet {
-                                                        owner: rx.decl.owner.get(),
-                                                        dyn_idx: dynamic as usize,
-                                                        leg: li,
-                                                        outlet: di,
-                                                        name: *slot_name,
-                                                    }),
+                                                    &fill_field_name(&outlet),
+                                                    Span::call_site(),
+                                                );
+                                                let valsfield = syn::Ident::new(
+                                                    &fill_vals_field_name(&outlet),
                                                     Span::call_site(),
                                                 );
                                                 let body = quote! {
                                                     if let ::core::option::Option::Some(fill) = self.#fillfield.as_mut() {
-                                                        fill(h, b);
+                                                        fill(h, b, &self.#valsfield);
                                                     }
                                                 };
+                                                // ADR-0045: the outlet's value
+                                                // tick re-applies the delivered
+                                                // mirrors on the fresh skeleton —
+                                                // its bit joins the mount mark.
+                                                if let Some(&tick) = branch_fill_tick_ids.get(&(
+                                                    outlet.owner,
+                                                    outlet.dyn_idx as u32,
+                                                    outlet.leg as u32,
+                                                    outlet.outlet as u32,
+                                                )) {
+                                                    join_mask_bit(
+                                                        &mut leg_assembly_masks[li],
+                                                        &mut leg_assembly_masks_hi[li],
+                                                        tick,
+                                                    );
+                                                }
                                                 leg_assembly[li].push(emit_assembly_walk(
                                                     &ctx_frag_mut(&ctx),
                                                     slot,
@@ -1326,24 +1475,45 @@ fn generate_component_pieces(
                                         // mounts only when the outlet stays
                                         // unfilled — the fill-first
                                         // discipline, checked at mount time.
+                                        let outlet = BranchOutlet {
+                                            owner: rx.decl.owner.get(),
+                                            dyn_idx: dynamic as usize,
+                                            leg: li,
+                                            outlet: di,
+                                            name: *slot_name,
+                                        };
                                         let fillfield = syn::Ident::new(
-                                            &fill_field_name(&BranchOutlet {
-                                                owner: rx.decl.owner.get(),
-                                                dyn_idx: dynamic as usize,
-                                                leg: li,
-                                                outlet: di,
-                                                name: *slot_name,
-                                            }),
+                                            &fill_field_name(&outlet),
+                                            Span::call_site(),
+                                        );
+                                        let valsfield = syn::Ident::new(
+                                            &fill_vals_field_name(&outlet),
                                             Span::call_site(),
                                         );
                                         let body = quote! {
                                             if let ::core::option::Option::Some(fill) = self.#fillfield.as_mut() {
-                                                fill(h, b);
+                                                fill(h, b, &self.#valsfield);
                                             } else {
                                                 b.mount_slot(h, #di, #origin, #c_tpl, #c_holes, #c_branches);
                                                 #(#rec)*
                                             }
                                         };
+                                        // ADR-0045: the value tick re-applies
+                                        // the delivered mirrors when the fill
+                                        // won the outlet; its bit joins the
+                                        // mount mark.
+                                        if let Some(&tick) = branch_fill_tick_ids.get(&(
+                                            outlet.owner,
+                                            outlet.dyn_idx as u32,
+                                            outlet.leg as u32,
+                                            outlet.outlet as u32,
+                                        )) {
+                                            join_mask_bit(
+                                                &mut leg_assembly_masks[li],
+                                                &mut leg_assembly_masks_hi[li],
+                                                tick,
+                                            );
+                                        }
                                         leg_assembly[li].push(emit_assembly_walk(
                                             &ctx_frag_mut(&ctx),
                                             slot,
@@ -1492,9 +1662,11 @@ fn generate_component_pieces(
                                 }
                                 let assembly = &leg_assembly[li];
                                 let leg_val = (li + 1) as u8;
+                                let leg_mask_hi = mask_hi_stmt(leg_assembly_masks_hi[li]);
                                 leg_blocks.push(quote! {
                                     if mounted_leg == #leg_val {
                                         self.frag.mark_mask(#mask_lit);
+                                        #leg_mask_hi
                                         #(#assembly)*
                                         #(#mount_attaches)*
                                         #(#mount_refs)*
@@ -1561,12 +1733,14 @@ fn generate_component_pieces(
                                 }
                             }
                             let assembly = &leg_assembly[0];
+                            let branch_mask_hi = mask_hi_stmt(leg_assembly_masks_hi[0]);
                             run_arms.push(quote! {
                                 #cname => {
                                     let mut did_mount = false;
                                     #scoped
                                     if did_mount {
                                         self.frag.mark_mask(#mask_lo_lit);
+                                        #branch_mask_hi
                                         #(#assembly)*
                                         #(#mount_attaches)*
                                         #(#mount_refs)*
@@ -1788,6 +1962,47 @@ fn generate_component_pieces(
                             };
                             sets.push(quote! { #recv_expr.#setter(#v); });
                         }
+                        // ADR-0045: reactive branch-mount fills deliver their
+                        // bind values through the child's per-outlet mirrors —
+                        // the prop-pass channel carries the evaluated parent
+                        // state (the parent evaluates its own binds, ADR-0024
+                        // §4), the child's value tick re-applies them.
+                        if let Some(site) = component_uses
+                            .iter()
+                            .find(|u| u.owner == rx.decl.owner && u.dyn_idx == dynamic)
+                        {
+                            let wires = branch_fill_wires(module, site.comp_idx, &site.ir);
+                            let recv_expr = if per_mount {
+                                quote!(c)
+                            } else {
+                                quote!(self.#field)
+                            };
+                            for (outlet, fb) in wires {
+                                if subtree_is_static(module, fb) {
+                                    continue;
+                                }
+                                let binds = fill_text_binds(module, fb);
+                                if binds.is_empty() {
+                                    continue;
+                                }
+                                let setter = syn::Ident::new(
+                                    &format!("set_{}", fill_vals_field_name(&outlet)),
+                                    Span::call_site(),
+                                );
+                                let mut items = Vec::new();
+                                for (_, is_str, expr) in &binds {
+                                    let raw = gen_expr(module, *expr)?;
+                                    items.push(if *is_str {
+                                        quote! { ::lig_runtime::FillVal::Str(::alloc::string::String::from(#raw)) }
+                                    } else {
+                                        quote! { ::lig_runtime::FillVal::Int(#raw) }
+                                    });
+                                }
+                                sets.push(quote! {
+                                    #recv_expr.#setter(::alloc::vec![#(#items),*]);
+                                });
+                            }
+                        }
                         if sets.is_empty() {
                             // No dynamic props: nothing to do per update.
                         } else if per_mount {
@@ -1868,6 +2083,47 @@ fn generate_component_pieces(
                 }
             }
         }
+    }
+
+    // --- branch-fill value ticks (ADR-0045) -------------------------------------
+    // One synthesized reaction per branch-internal outlet: resolve the
+    // outlet's branch through the same composed walk the mounting arm uses,
+    // and hand the current value mirrors to the registered callback. The
+    // callback mounts the skeleton only when the outlet is empty
+    // (`mount_slot` idempotence), so the tick is a pure re-apply on the
+    // mounted fill and a no-op when the outlet is unfilled (`None`).
+    for (id, outlet) in &branch_fill_ticks {
+        let cname = syn::Ident::new(
+            &format!(
+                "{prefix}R{id}_BFILL_D{}_L{}_O{}",
+                outlet.dyn_idx, outlet.leg, outlet.outlet
+            ),
+            Span::call_site(),
+        );
+        let owner = FragmentId::new(outlet.owner);
+        // The walk: the OWNER fragment's context, then the If's branch — the
+        // same receiver the mounting arm binds (`b`), the fragment the
+        // callback mounts the fill into.
+        let owner_frag = module.fragments.get(owner.get() as usize);
+        let Some(slot) = owner_frag.and_then(|f| branch_slot_of_dynamic(f, outlet.dyn_idx as u32))
+        else {
+            continue;
+        };
+        let base = ctx_of(module, &frags, &ctx_map, owner);
+        let ctx = Ctx::Branch {
+            slot,
+            base: Box::new(base),
+        };
+        let recv = ctx_recv(&ctx);
+        let fillfield = syn::Ident::new(&fill_field_name(outlet), Span::call_site());
+        let vname = syn::Ident::new(&fill_vals_field_name(outlet), Span::call_site());
+        let inner = quote! {
+            if let ::core::option::Option::Some(fill) = self.#fillfield.as_mut() {
+                fill(h, #recv, &self.#vname);
+            }
+        };
+        let scoped = ctx_scope(&ctx, inner);
+        run_arms.push(quote! { #cname => { #scoped } });
     }
 
     // --- attach list (event dynamics of ALL fragments in tree order) ----------
@@ -2023,6 +2279,39 @@ fn generate_component_pieces(
             }
         });
     }
+    // ADR-0045: one value-setter per branch-internal outlet — the only write
+    // path for the outlet's value mirrors. Writing marks the outlet's value
+    // tick, so the next flush pass re-applies the delivered values through
+    // the registered callback (idempotent per pass: the callback mounts the
+    // skeleton only when the outlet is empty).
+    for (id, outlet) in &branch_fill_ticks {
+        let setter = syn::Ident::new(
+            &format!("set_{}", fill_vals_field_name(outlet)),
+            Span::call_site(),
+        );
+        let vname = syn::Ident::new(&fill_vals_field_name(outlet), Span::call_site());
+        let tick_lo = if *id < 64 {
+            let lit = syn::LitInt::new(&format!("{:#x}", 1u64 << id), Span::call_site());
+            quote! { self.frag.mark_mask(#lit); }
+        } else {
+            quote! {}
+        };
+        let tick_hi = if *id >= 64 {
+            let lit = syn::LitInt::new(&format!("{:#x}", 1u64 << (id - 64)), Span::call_site());
+            quote! { self.frag.dirty.mark_spill_word(0, #lit); }
+        } else {
+            quote! {}
+        };
+        setters.push(quote! {
+            /// Generated setter — the only write path for this outlet's
+            /// branch-fill value mirrors (ADR-0045); marks the value tick.
+            pub fn #setter(&mut self, vals: ::alloc::vec::Vec<::lig_runtime::FillVal>) {
+                self.#vname = vals;
+                #tick_lo
+                #tick_hi
+            }
+        });
+    }
 
     // --- event glue fns ----------------------------------------------------------
     let mut event_fns: Vec<proc_macro2::TokenStream> = Vec::new();
@@ -2055,7 +2344,7 @@ fn generate_component_pieces(
     // ids past the low prefix, and the old `(1 << n) - 1` band marked the
     // wrong component's ids and missed its own late ones). The low word
     // carries ids 0..64 and the spill word ids 64..128 (bits are id − 64).
-    if n_reactions > 128 {
+    if n_reactions + branch_outlets.len() > 128 {
         return Err(CodegenError::Unsupported(
             "more than 128 reactions in one component (spill-word dispatch cap)",
         ));
@@ -2483,7 +2772,7 @@ fn generate_component_pieces(
         pub struct #props_ty {
             #(#props_fields,)*
         }
-        const #n_rx: usize = #n_reactions;
+        const #n_rx: usize = #n_reactions_total;
     });
     pieces.extend(template_statics);
     pieces.extend(anchor_statics);
@@ -2494,6 +2783,17 @@ fn generate_component_pieces(
     for rx in &rxs {
         let cname = syn::Ident::new(&format!("{prefix}{}", rx.const_name), Span::call_site());
         let rid = rx.id as u8;
+        pieces.push(quote! { const #cname: u8 = #rid; });
+    }
+    for (id, outlet) in &branch_fill_ticks {
+        let cname = syn::Ident::new(
+            &format!(
+                "{prefix}R{id}_BFILL_D{}_L{}_O{}",
+                outlet.dyn_idx, outlet.leg, outlet.outlet
+            ),
+            Span::call_site(),
+        );
+        let rid = *id as u8;
         pieces.push(quote! { const #cname: u8 = #rid; });
     }
     pieces.push(quote! {
@@ -2822,15 +3122,103 @@ fn collect_branch_outlets_into(
     }
 }
 
-/// Whether a fragment subtree carries no dynamics at all (M29): the only
-/// fill content a branch-mount callback may mount. The callback runs in the
-/// CHILD's mounting arm with no parent state in reach, so any reaction on
-/// the fill would have no owner — statics only, or the precise denial.
+/// Whether a fragment subtree carries no dynamics at all (M29): one of the
+/// two fill shapes a branch-mount callback may mount. The callback runs in
+/// the CHILD's mounting arm with no parent state in reach — statics mount
+/// directly, or the precise denial.
 fn subtree_is_static(module: &ViewModule, frag_id: FragmentId) -> bool {
     let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
         return true;
     };
     frag.dynamics.is_empty() && frag.children.iter().all(|&c| subtree_is_static(module, c))
+}
+
+/// Whether a fragment subtree's only dynamics are text binds (ADR-0045, the
+/// reactive branch-fill admission): the state-carrying protocol delivers
+/// each bind's evaluated value to the callback, so text binds ride it —
+/// events, refs and attribute/class/style binds (anything the callback
+/// cannot apply from a delivered value) keep the fail-closed denial.
+fn subtree_binds_only(module: &ViewModule, frag_id: FragmentId) -> bool {
+    let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
+        return false;
+    };
+    frag.dynamics
+        .iter()
+        .all(|d| matches!(d.kind, DynamicKind::Text))
+        && frag.children.iter().all(|&c| subtree_binds_only(module, c))
+}
+
+/// The generated value-mirror field for one branch-internal outlet
+/// (ADR-0045): `fill_vals_{owner}_d{dyn}_l{leg}_o{outlet}` — derived from the
+/// same [`BranchOutlet`] record as [`fill_field_name`], so the child's
+/// setter, the value tick and the parent's delivery can never disagree.
+fn fill_vals_field_name(outlet: &BranchOutlet) -> String {
+    format!(
+        "fill_vals_f{}_d{}_l{}_o{}",
+        outlet.owner, outlet.dyn_idx, outlet.leg, outlet.outlet
+    )
+}
+
+/// The text binds of a fill subtree, in delivery order: a pre-order walk of
+/// the fragment tree, each Text dynamic as `(hole index, is-string, expr)`.
+/// Both ends of the values channel derive their layout from this one walk —
+/// the parent's delivery vec and the callback's application arms cannot
+/// disagree.
+fn fill_text_binds(module: &ViewModule, frag_id: FragmentId) -> Vec<(usize, bool, ExprId)> {
+    let mut out = Vec::new();
+    fill_text_binds_into(module, frag_id, &mut out);
+    out
+}
+
+fn fill_text_binds_into(
+    module: &ViewModule,
+    frag_id: FragmentId,
+    out: &mut Vec<(usize, bool, ExprId)>,
+) {
+    let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
+        return;
+    };
+    for (di, d) in frag.dynamics.iter().enumerate() {
+        if let DynamicKind::Text = &d.kind {
+            let is_str = value_kind(module, module.exprs.get(d.expr)) == ValueKind::Str;
+            out.push((di, is_str, d.expr));
+        }
+    }
+    for &c in &frag.children {
+        fill_text_binds_into(module, c, out);
+    }
+}
+
+/// Every fragment id in a subtree (the fragment itself first).
+fn collect_subtree_ids(module: &ViewModule, root: FragmentId, out: &mut Vec<FragmentId>) {
+    out.push(root);
+    if let Some(frag) = module.fragments.get(root.get() as usize) {
+        for &c in &frag.children {
+            collect_subtree_ids(module, c, out);
+        }
+    }
+}
+
+/// Join one reaction-id bit into the (low, spill) mount-mask pair (ADR-0045:
+/// value-tick bits ride the same mask discipline as every reaction id —
+/// the low word carries ids 0..64, the spill word ids 64..128, bits id − 64).
+fn join_mask_bit(lo: &mut u64, hi: &mut u64, id: usize) {
+    if id < 64 {
+        *lo |= 1u64 << id;
+    } else {
+        *hi |= 1u64 << (id - 64);
+    }
+}
+
+/// The spill-word mount mark for one leg's hi mask (empty when zero — every
+/// unit without high ticks emits byte-identical marks, D-8).
+fn mask_hi_stmt(hi: u64) -> proc_macro2::TokenStream {
+    if hi == 0 {
+        quote! {}
+    } else {
+        let lit = syn::LitInt::new(&format!("{hi:#x}"), Span::call_site());
+        quote! { self.frag.dirty.mark_spill_word(0, #lit); }
+    }
 }
 
 /// The outlet names a use site can reach on the child's ROOT and fallback
@@ -2861,9 +3249,10 @@ fn collect_outlet_names_into(module: &ViewModule, frag_id: FragmentId, out: &mut
 /// The (outlet, fill) pairs one component use mounts through branch-mount
 /// callbacks (M29): fills whose name matches a branch-internal outlet of
 /// the child's own tree, whose name no root outlet consumed, and whose
-/// content is reaction-free. `build_content_ctx` has validated every fill
-/// by the time emission runs — reactive branch fills error there — so this
-/// recomputes the matches without the error paths.
+/// content is reaction-free OR text-bind-only (ADR-0045 — the reactive
+/// shape delivers values through the callback). `build_content_ctx` has
+/// validated every fill by the time emission runs — other reactive shapes
+/// error there — so this recomputes the matches without the error paths.
 fn branch_fill_wires(
     module: &ViewModule,
     comp_idx: usize,
@@ -2883,7 +3272,7 @@ fn branch_fill_wires(
             continue;
         }
         if let Some(o) = outlets.iter().find(|o| o.name == s.name)
-            && subtree_is_static(module, fb)
+            && (subtree_is_static(module, fb) || subtree_binds_only(module, fb))
         {
             wires.push((o.clone(), fb));
         }
@@ -2954,14 +3343,64 @@ fn child_props_arg(
         let holes = hole_ident(prefix, fb.get() as usize);
         let branches = branch_ident(prefix, fb.get() as usize);
         let odi = outlet.outlet;
-        quote! {
-            #fillfield: ::core::option::Option::Some(
-                ::alloc::boxed::Box::new(
-                    |h: &mut dyn ::lig_runtime::Host, b: &mut ::lig_runtime::Fragment| {
-                        b.mount_slot(h, #odi, ::lig_runtime::SlotOrigin::Fill, #tpl, #holes, #branches);
-                    },
-                ) as ::lig_runtime::BranchFill,
-            )
+        // ADR-0045: the callback mounts the skeleton AND applies the
+        // delivered values — one arm per text bind of the fill subtree, in
+        // [`fill_text_binds`] order (the delivery vec's layout). The closure
+        // stays state-free: the values arrive in the slice, the holes and
+        // templates are module-level statics.
+        let binds = fill_text_binds(module, *fb);
+        let applies = binds.iter().enumerate().map(|(k, (hole, is_str, _))| {
+            let hole = *hole;
+            if *is_str {
+                quote! {
+                    if let ::core::option::Option::Some(
+                        ::lig_runtime::FillVal::Str(s),
+                    ) = vals.get(#k)
+                    {
+                        if let ::core::option::Option::Some(f) = b.slot_fill_mut(#odi) {
+                            f.set_text(h, #hole, s);
+                        }
+                    }
+                }
+            } else {
+                quote! {
+                    if let ::core::option::Option::Some(
+                        ::lig_runtime::FillVal::Int(v),
+                    ) = vals.get(#k)
+                    {
+                        if let ::core::option::Option::Some(f) = b.slot_fill_mut(#odi) {
+                            let mut buf = [0u8; 20];
+                            f.set_text(h, #hole, ::lig_runtime::format_i64(&mut buf, *v));
+                        }
+                    }
+                }
+            }
+        });
+        if binds.is_empty() {
+            quote! {
+                #fillfield: ::core::option::Option::Some(
+                    ::alloc::boxed::Box::new(
+                        |h: &mut dyn ::lig_runtime::Host,
+                         b: &mut ::lig_runtime::Fragment,
+                         _vals: &[::lig_runtime::FillVal]| {
+                            b.mount_slot(h, #odi, ::lig_runtime::SlotOrigin::Fill, #tpl, #holes, #branches);
+                        },
+                    ) as ::lig_runtime::BranchFill,
+                )
+            }
+        } else {
+            quote! {
+                #fillfield: ::core::option::Option::Some(
+                    ::alloc::boxed::Box::new(
+                        |h: &mut dyn ::lig_runtime::Host,
+                         b: &mut ::lig_runtime::Fragment,
+                         vals: &[::lig_runtime::FillVal]| {
+                            b.mount_slot(h, #odi, ::lig_runtime::SlotOrigin::Fill, #tpl, #holes, #branches);
+                            #(#applies)*
+                        },
+                    ) as ::lig_runtime::BranchFill,
+                )
+            }
         }
     });
     if has_user_props {
@@ -3114,9 +3553,12 @@ fn build_content_ctx(
     // — deny instead. M29: a fill MAY match an outlet on the child's OWN
     // branch legs — the ADR-0024 §4 branch-mount coordination registers it
     // as a [`BranchFill`](lig_runtime::BranchFill) callback the child's
-    // mounting arm invokes. Only STATIC content matches (the callback runs
-    // in the child's arm with no parent state in reach); a reactive fill
-    // keeps one precise denial — the boundary moves, it does not disappear.
+    // mounting arm invokes. ADR-0045 (the state-carrying protocol): the
+    // callback additionally applies DELIVERED VALUES — a static fill mounts
+    // directly, a text-bind-only fill rides the values channel (the parent
+    // evaluates its binds and delivers through the child's per-outlet
+    // mirrors); anything else keeps one precise denial — the boundary moves,
+    // it does not disappear.
     for use_site in uses {
         let outlets = module
             .component_root(ComponentId::new(use_site.comp_idx as u32))
@@ -3127,14 +3569,15 @@ fn build_content_ctx(
                 && !matched.contains(&fb.get())
             {
                 match outlets.iter().find(|o| o.name == s.name) {
-                    Some(_) if subtree_is_static(module, fb) => {
+                    Some(_) if subtree_is_static(module, fb) || subtree_binds_only(module, fb) => {
                         matched.insert(fb.get());
                     }
                     Some(_) => {
                         return Err(CodegenError::Unsupported(
-                            "fill content for a child-side branch outlet carries reactions; \
-                             the branch-mount callback mounts parent statics only — \
-                             parent-authored binds, events and refs keep the fail-closed \
+                            "fill content for a child-side branch outlet carries reactions \
+                             the protocol does not carry; the branch-fill callback mounts \
+                             parent statics and applies delivered values only — parent-authored \
+                             events, refs and attribute/class/style binds keep the fail-closed \
                              denial (the coordination carries no parent state)",
                         ));
                     }
