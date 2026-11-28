@@ -189,7 +189,7 @@ fn admit_fragment(
                     }
                 }
             }
-            // LIG-E118, M15+M17+M27+M28: an event handler DIRECTLY on a
+            // LIG-E118, M15+M17+M27+M28+M30: an event handler DIRECTLY on a
             // For body admits — per-item dispatch rides the keyed
             // instance machinery (M13's per-item stores, the per-item
             // replay, index-addressed fire fns), and since M17 the
@@ -202,43 +202,48 @@ fn admit_fragment(
             // DIRECT nested list bodies admit their own handlers too
             // (per-item × per-item: the inner list mounts per outer
             // item inside the replay and the inner handler attaches per
-            // fresh inner item). The SUBTREE keeps the fail-closed
+            // fresh inner item). Since M30 the nested bodies' DIRECT
+            // nested list bodies admit their own handlers as well
+            // (per-item³: the L3 list mounts per inner item inside the
+            // inner replay and the L3 handler attaches per fresh
+            // inner-inner item). The SUBTREE keeps the fail-closed
             // discipline: events in the legs' own branches and subtrees,
             // inside the nested bodies' own branches, and in
-            // doubly-nested lists deny with one precise reason at the
+            // triply-nested lists deny with one precise reason at the
             // event's own span. Each For CHAIN is walked exactly once
             // from its top (the guard: a For hanging on a For body never
             // fires its own walk), so the admitted surface is consistent
             // no matter which fragment triggers the walk.
             DynamicKind::For(for_ir) if !for_body_ids.contains(&frag_id) => {
                 let mut seen = std::collections::HashSet::new();
-                walk_item_body_events(module, for_ir.body, true, false, true, report, &mut seen);
+                walk_item_body_events(module, for_ir.body, true, false, 0, report, &mut seen);
             }
             _ => {}
         }
     }
 }
 
-/// The M15/M17/M27/M28 item-body event walk: events on the For body fragment
+/// The M15/M17/M27/M28/M30 item-body event walk: events on the For body fragment
 /// itself admit (`owner_direct` — direct, composed, or nested, the dispatch
 /// machinery addresses items through any receiver); since M27 the events on
 /// the body's DIRECT If legs admit too (`in_leg` marks the one-level leg
 /// surface — the branch mounts per item inside the per-item replay and the
 /// leg's handler attaches at the mount, so the mount arm's reach is exactly
 /// the admitted surface); since M28 the body's DIRECT nested list bodies
-/// admit their own events too (`nested_ok` marks the one-level nested
-/// surface — the inner list mounts per outer item inside the replay and the
-/// inner handler attaches per fresh inner item, so the inner replay's reach
-/// is exactly the admitted surface). Everything deeper in the item subtree —
-/// the legs' own branches, the nested bodies' own branches, doubly-nested
-/// lists, slot fallbacks — denies with `LIG-E118` at its own span. `seen`
-/// dedups shared sub-fragments.
+/// admit their own events too, and since M30 the nested bodies' DIRECT
+/// nested list bodies admit theirs (`nested_depth` marks the For-chain
+/// level: 0 = the body, 1 = the M28 nested body, 2 = the M30 doubly-nested
+/// body — the inner replay's reach; `owner_direct && !in_leg &&
+/// nested_depth <= 2` is the chain's admitted surface). Everything deeper in
+/// the item subtree — the legs' own branches, the nested bodies' own
+/// branches, triply-nested lists, slot fallbacks — denies with `LIG-E118` at
+/// its own span. `seen` dedups shared sub-fragments.
 fn walk_item_body_events(
     module: &ViewModule,
     frag_id: lig_core::id::FragmentId,
     owner_direct: bool,
     in_leg: bool,
-    nested_ok: bool,
+    nested_depth: usize,
     report: &mut AdmissionReport,
     seen: &mut std::collections::HashSet<u32>,
 ) {
@@ -251,17 +256,17 @@ fn walk_item_body_events(
     for d in &frag.dynamics {
         match &d.kind {
             DynamicKind::Event { .. } => {
-                if !owner_direct {
+                if !(owner_direct && (in_leg || nested_depth <= 2)) {
                     let (start, end) = d.span;
                     let mut diag = LigDiagnostic::error(
                         "LIG-E118",
                         "event handlers beyond the list item body, its branch legs, and \
-                         nested list bodies are not admitted",
+                         doubly-nested list bodies are not admitted",
                         lig_core::span::Span::new(start, end),
                     );
                     diag.help = Some(
-                        "per-item dispatch covers the body, its direct legs, and nested \
-                         lists; deeper shapes keep the denial — hoist the handler or \
+                        "per-item dispatch covers the body, its legs, and nested lists \
+                         two levels deep; deeper shapes deny — hoist the handler or \
                          extract a keyed component"
                             .into(),
                     );
@@ -271,34 +276,46 @@ fn walk_item_body_events(
             DynamicKind::If(i) => {
                 // M27: the TOP body's direct legs inherit the admitted
                 // surface (one level — the mount arm's reach); a leg's own
-                // branches and everything below stay denied. M28: a NESTED
-                // body's legs stay denied (nested_ok is false there — the
-                // inner surface is the nested body's own events only), and
-                // legs carry no nested surface of their own (structural
+                // branches and everything below stay denied. M28/M30: a
+                // NESTED body's legs stay denied (nested_depth > 0 there —
+                // the nested surface is the nested body's own events only),
+                // and legs carry no nested surface of their own (structural
                 // content inside legs is the M27 denial).
-                let leg_direct = owner_direct && !in_leg && nested_ok;
-                walk_item_body_events(module, i.then, leg_direct, true, false, report, seen);
+                let leg_direct = owner_direct && !in_leg && nested_depth == 0;
+                walk_item_body_events(module, i.then, leg_direct, true, nested_depth, report, seen);
                 if let Some(el) = i.else_ {
-                    walk_item_body_events(module, el, leg_direct, true, false, report, seen);
+                    walk_item_body_events(module, el, leg_direct, true, nested_depth, report, seen);
                 }
             }
             DynamicKind::For(fo) => {
-                // M28: a nested list one level down admits its OWN events
-                // (per-item × per-item — the inner reconcile addresses the
-                // item fragment's own list table); everything deeper
-                // (doubly-nested lists) stays denied.
-                walk_item_body_events(module, fo.body, nested_ok, in_leg, false, report, seen);
+                // M28/M30: a nested list admits its OWN events along the
+                // chain (per-item × per-item — the inner reconcile addresses
+                // the item fragment's own list table; per-item³ — the L3
+                // reconcile addresses the inner item fragment's own table);
+                // everything deeper (triply-nested lists) stays denied, and
+                // a For on a leg or fallback carries no chain surface of
+                // its own.
+                let chain_direct = owner_direct && !in_leg && nested_depth <= 2;
+                walk_item_body_events(
+                    module,
+                    fo.body,
+                    chain_direct,
+                    in_leg,
+                    nested_depth + 1,
+                    report,
+                    seen,
+                );
             }
             DynamicKind::Slot {
                 fallback: Some(fb), ..
             } => {
-                walk_item_body_events(module, *fb, false, in_leg, false, report, seen);
+                walk_item_body_events(module, *fb, false, in_leg, nested_depth, report, seen);
             }
             _ => {}
         }
     }
     for &c in &frag.children {
-        walk_item_body_events(module, c, false, in_leg, false, report, seen);
+        walk_item_body_events(module, c, false, in_leg, nested_depth, report, seen);
     }
 }
 
@@ -504,10 +521,27 @@ mod tests {
     }
 
     #[test]
-    fn for_handler_in_doubly_nested_list_is_e118() {
-        // M28 boundary: the lift is one level — a list inside the NESTED
-        // body (per-item × per-item × per-item) keeps the denial.
+    fn for_handler_in_doubly_nested_list_admits() {
+        // M30 (per-item³): a For inside a NESTED list body admits its own
+        // item events — the next level of the M28 mechanism lifts (ADR-0043,
+        // "Carried gaps unchanged": "Per-item³ lists (doubly-nested — the
+        // next level of the M28 mechanism)"). The acceptance line this test
+        // pins: the doubly-nested denial lifts and the L3 list mounts per
+        // inner item inside the inner replay, the L3 handler attaching per
+        // fresh inner-inner item.
         let src = "import { For } from \"solid-js\";\nexport function A() {\n  const [groups, setGroups] = createSignal([[[1]]]);\n  return (\n    <For each={groups()}>\n      {(g) => (\n        <For each={g}>\n          {(s) => (\n            <For each={s}>\n              {(n) => <li onClick={() => setGroups([[[n]]])}>{n}</li>}\n            </For>\n          )}\n        </For>\n      )}\n    </For>\n  );\n}\n";
+        let m = lower(src);
+        let r = admit(&m, Profile::Layout);
+        assert!(r.is_admitted(), "{r:?}");
+        assert!(r.denies().next().is_none(), "{r:?}");
+    }
+
+    #[test]
+    fn for_handler_in_triply_nested_list_is_e118() {
+        // M30 boundary: the lift is one level again — a list inside the
+        // DOUBLY-NESTED body (per-item × per-item × per-item × per-item)
+        // keeps the denial. The boundary moves, it does not disappear.
+        let src = "import { For } from \"solid-js\";\nexport function A() {\n  const [groups, setGroups] = createSignal([[[[1]]]]);\n  return (\n    <For each={groups()}>\n      {(g) => (\n        <For each={g}>\n          {(s) => (\n            <For each={s}>\n              {(t) => (\n                <For each={t}>\n                  {(n) => <li onClick={() => setGroups([[[[n]]]])}>{n}</li>}\n                </For>\n              )}\n            </For>\n          )}\n        </For>\n      )}\n    </For>\n  );\n}\n";
         let m = lower(src);
         let r = admit(&m, Profile::Layout);
         assert!(!r.is_admitted(), "{r:?}");
