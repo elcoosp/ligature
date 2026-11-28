@@ -58,23 +58,29 @@ pub trait ComponentUnit: Reactions {
     fn fragment(&mut self) -> &mut Fragment;
 }
 
-/// One delivered fill value (the state-carrying protocol, ADR-0045): the
-/// current value of one parent-authored bind, evaluated on the parent's own
-/// reaction surface and delivered through the child's per-outlet mirror.
+/// One delivered fill value (the state-carrying protocol, ADR-0045; grown by
+/// the attribute lift, ADR-0046): the current value of one parent-authored
+/// bind, evaluated on the parent's own reaction surface and delivered through
+/// the child's per-outlet mirror.
 ///
-/// The variant set is the text-bind family the protocol carries — an integer
-/// (the generated closure formats it through
-/// [`format_i64`](crate::format_i64) against a stack buffer) or an owned
-/// string. Events, refs and attribute/class/style binds stay outside the
+/// The variant set is the bind family the protocol carries — an integer or
+/// owned string (the text-bind family), plus the attribute lift's numeric
+/// attribute values. Events, refs and class/style binds stay outside the
 /// protocol: the callback cannot attach parent-owned records (ADR-0024 §4),
-/// so they keep the fail-closed denial.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// and the remaining bind kinds are their own admission lifts, so they keep
+/// the fail-closed denial.
+#[derive(Debug, Clone, PartialEq)]
 pub enum FillVal {
     /// An integer bind value (the numeric text-bind family).
     Int(i64),
     /// A text bind value, delivered owned — the child's mirror holds it
     /// between deliveries and the closure borrows it for the write.
     Str(alloc::string::String),
+    /// A numeric attribute value (the attribute lift, ADR-0046): the
+    /// evaluated attribute bind, delivered as the host's
+    /// [`AttrVal::Num`](crate::host::AttrVal::Num) spelling — the same
+    /// numeric kind the element-attribute run arm writes.
+    Num(f64),
 }
 
 /// The branch-mount fill callback (M29, the ADR-0024 §4 coordination; grown
@@ -219,12 +225,13 @@ mod tests {
 
     static BRANCH_ANCHORS: &[&[AnchorStep]] = &[];
 
-    /// The commit stream a test asserts on — creates, text writes, and
-    /// destroys, the lifecycle commit families.
+    /// The commit stream a test asserts on — creates, text writes, attribute
+    /// writes, and destroys, the lifecycle commit families.
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum Commit {
         Create(NodeId),
         Text(NodeId, String),
+        Attr(NodeId, String, Option<String>),
         Destroy(NodeId),
     }
 
@@ -276,7 +283,17 @@ mod tests {
             self.commits.push(Commit::Text(node, text.to_string()));
         }
 
-        fn set_attr(&mut self, _n: NodeId, _k: &str, _v: Option<crate::host::AttrVal<'_>>) {}
+        fn set_attr(&mut self, node: NodeId, k: &str, v: Option<crate::host::AttrVal<'_>>) {
+            self.commits.push(Commit::Attr(
+                node,
+                k.to_string(),
+                v.map(|v| match v {
+                    crate::host::AttrVal::Str(s) => s.to_string(),
+                    crate::host::AttrVal::Bool(b) => b.to_string(),
+                    crate::host::AttrVal::Num(n) => n.to_string(),
+                }),
+            ));
+        }
         fn set_class(&mut self, _n: NodeId, _c: Option<&str>) {}
         fn set_style(&mut self, _n: NodeId, _s: crate::host::StyleConstId) {}
         fn set_style_dyn(&mut self, _n: NodeId, _p: &[(u32, crate::host::PropVal<'_>)]) {}
@@ -602,6 +619,90 @@ mod tests {
         assert_eq!(
             texts.last().copied(),
             Some("live"),
+            "re-delivery re-applies"
+        );
+    }
+
+    #[test]
+    fn branch_fill_applies_delivered_attribute_values_into_the_mounted_fill() {
+        // The attribute lift (ADR-0046): the delivered slice carries the
+        // attribute bind's value as `FillVal::Num`, and the generated
+        // closure's application arm writes it as `AttrVal::Num` under the
+        // bind's key — the whole attribute protocol at the runtime level,
+        // no parent state in reach.
+        static FILL_TPL: &[TplNode] = &[TplNode::Element {
+            tag: "b",
+            attrs: &[],
+            style: None,
+            children: &[TplNode::Marker],
+        }];
+        static FILL_HOLES: &[&[AnchorStep]] = &[&[AnchorStep::Down(0)]];
+        static FILL_BRANCHES: &[&[AnchorStep]] = &[];
+        static LOCAL_BRANCH_TPL: &[TplNode] = &[TplNode::Element {
+            tag: "p",
+            attrs: &[],
+            style: None,
+            children: &[TplNode::Marker],
+        }];
+
+        let mut h = RecHost::default();
+        let mut m = Mounted::mount(&mut h, Mini::build);
+        m.state()
+            .fragment()
+            .mount_branch(&mut h, 0, LOCAL_BRANCH_TPL, &[], &[]);
+
+        // The generated closure spelling: mount (idempotent) + apply the
+        // delivered slice through the fill accessor.
+        let mut fill: BranchFill =
+            Box::new(|h: &mut dyn Host, b: &mut Fragment, vals: &[FillVal]| {
+                b.mount_slot(
+                    h,
+                    0,
+                    crate::fragment::SlotOrigin::Fill,
+                    FILL_TPL,
+                    FILL_HOLES,
+                    FILL_BRANCHES,
+                );
+                if let Some(FillVal::Num(v)) = vals.first()
+                    && let Some(f) = b.slot_fill_mut(0)
+                {
+                    f.set_attr(h, 0, "data-count", Some(crate::host::AttrVal::Num(*v)));
+                }
+            });
+        let branch = m.state().fragment().branch_mut(0).expect("branch mounted");
+        fill(&mut h, branch, &[FillVal::Num(41.0)]);
+        let attrs: Vec<(&str, Option<&str>)> = h
+            .commits
+            .iter()
+            .filter_map(|c| match c {
+                Commit::Attr(_, k, v) => Some((k.as_str(), v.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            attrs.last().copied(),
+            Some(("data-count", Some("41"))),
+            "the delivered attribute value landed under its key"
+        );
+        // Re-delivery re-applies through the same callback — the value-tick
+        // shape — with the branch already mounted (mount_slot idempotence).
+        let branch = m
+            .state()
+            .fragment()
+            .branch_mut(0)
+            .expect("branch still mounted");
+        fill(&mut h, branch, &[FillVal::Num(42.0)]);
+        let attrs: Vec<(&str, Option<&str>)> = h
+            .commits
+            .iter()
+            .filter_map(|c| match c {
+                Commit::Attr(_, k, v) => Some((k.as_str(), v.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            attrs.last().copied(),
+            Some(("data-count", Some("42"))),
             "re-delivery re-applies"
         );
     }
