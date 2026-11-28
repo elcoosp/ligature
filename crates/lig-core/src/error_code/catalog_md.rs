@@ -133,10 +133,10 @@ Render text via {expr}, or build against a web-capable host profile.
 "),
     ("LIG-E118", r#"# LIG-E118 — Event handler beyond the list item body
 
-Status: deny (M1; narrowed by M15, by M17, by M18, by M27, then by M28)
+Status: deny (M1; narrowed by M15, by M17, by M18, by M27, by M28, then by M30)
 
 ## message
-Event handler beyond the list item body, its branch legs, and nested list bodies
+Event handler beyond the list item body, its branch legs, and doubly-nested list bodies
 
 ## explanation
 Per-item dispatch for events DIRECTLY on a `For`/`v-for` body is the M15
@@ -158,19 +158,27 @@ narrows a fifth time: events on the body's DIRECT nested list bodies admit
 inside the replay, the inner reconcile addresses the ITEM fragment's own
 list table so the per-item-square state is the fragment-per-item itself,
 the inner handler attaches per fresh inner item, and dispatch rides the
-index-PAIR-addressed fire fns: outer index, inner index). What stays denied
-is everything BEYOND that surface — events inside the legs' own branches
-and subtrees, events inside the nested bodies' own branches, and events
-inside doubly-nested lists. The remainder needs composition the inner
-replay cannot reach (per-item³ and the state-reading fan-out are carried
-boundaries, not codegen flags).
+index-PAIR-addressed fire fns: outer index, inner index). Since M30 the
+zone narrows a sixth time: events on the nested bodies' DIRECT nested list
+bodies admit (per-item³ composition — the L3 list mounts per inner item
+inside the inner replay, the cube reconcile addresses the INNER ITEM
+fragment's own list table so the per-item-cube state is the
+fragment-per-item itself, the L3 handler attaches per fresh inner-inner
+item, and dispatch rides the index-TRIPLE-addressed fire fns: outer index,
+inner index, inner-inner index). What stays denied is everything BEYOND
+that surface — events inside the legs' own branches and subtrees, events
+inside the nested bodies' own branches, and events inside triply-nested
+lists. The remainder needs composition the inner replay cannot reach
+(per-item⁴ and the state-reading fan-out are carried boundaries, not
+codegen flags).
 
 ## suggestion
 Hoist the handler to the list body level (direct, branch-composed, or
 content-composed — all admit), onto a direct branch leg of the item body
 (admitted since M27), onto a nested list body one level down (admitted
-since M28), or extract the row into a keyed component (M13 per-item
-instance identity carries the handler per item).
+since M28), onto a doubly-nested list body two levels down (admitted since
+M30), or extract the row into a keyed component (M13 per-item instance
+identity carries the handler per item).
 "#),
     ("LIG-E401", r"# LIG-E401 — Reactive cycle at runtime
 
