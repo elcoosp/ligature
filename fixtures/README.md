@@ -35,7 +35,7 @@ leg's `setX` destructures because template assignments synthesize
 match the Solid leg's bindings (the names ride the canonical `strings`
 table).
 
-## Behavior fixtures (43)
+## Behavior fixtures (45)
 
 | Fixture | Behavior pinned |
 | --- | --- |
@@ -82,6 +82,8 @@ table).
 | `per-mount-nested-fill-ref` | the mount walk's recursive capture walk (M26): a `ref` inside a NESTED outlet's fill of a BRANCH-mounted `Panel` use — the nested fill itself mounts with the branch through the guarded `slot_fill` → `slot_fill` chain (pre-M26 nothing mounted it), the nested bind goes live through the composed run arm, and the PARENT's ref field captures the freshly mounted nested fill hole per mount |
 | `branch-fill-child` | branch-mount fill coordination (M29): a use-site fill for an outlet inside the CHILD's own `Show`/`v-if` branch — the fill mounts at branch-mount time through the `BranchFill` callback the use site passes on the props channel (statics or text binds; other reactive shapes keep one precise denial), the branch cycle re-invokes it on the fresh mount, and the unfilled second use keeps the outlet's own fallback |
 | `branch-fill-reactive` | the state-carrying branch-fill protocol (M31, ADR-0045): the same shape with `{count()}`/`{{ count }}` in the fill — the parent evaluates the bind in its prop-pass arm and delivers the value through the child's per-outlet mirrors, the branch-mount arm mounts the fill AND applies the delivered values, re-delivery re-applies through the outlet's value tick, and the unfilled second use keeps the outlet's own fallback |
+| `branch-fill-attr` | the attribute lift for branch-fill content (M32, ADR-0046): the same shape with `data-count={count()}`/`:data-count="count"` in the fill — the parent delivers the evaluated value as `FillVal::Num` through the same mirrors, the callback arm writes it under the bind's key (`set_attr`), re-delivery re-applies through the value tick, and the unfilled second use keeps the outlet's own fallback; class/style binds and events keep the precise denial |
+| `branch-fill-class` | the class lift for branch-fill content (M33, ADR-0047): the same shape with `class={cls()}`/`:class="cls"` in the fill — the parent delivers the evaluated name as `FillVal::Str` through the same mirrors, the callback arm writes it on the fill hole (`set_class`), re-delivery re-applies through the value tick, and the unfilled second use keeps the outlet's own fallback; style binds and events keep the precise denial |
 
 ## Rules
 
