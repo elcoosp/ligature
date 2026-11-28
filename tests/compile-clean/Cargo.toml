@@ -81,3 +81,9 @@ collapsible_else_if = "allow"
 # (same slot, same hole, same expression) while remaining distinct
 # reactions — the arms are per-reaction by construction, not duplicates.
 match_same_arms = "allow"
+# The M30 cube-list apply binds all three items and indices
+# (`apply_item_f{body}` takes g/h/outer_item/outer_index/inner_item/
+# inner_index/item/index — the per-item³ surface is the fragment-per-item,
+# so the addressing rides the params; the M28 nested-list shape is the
+# 6-param precedent).
+too_many_arguments = "allow"
