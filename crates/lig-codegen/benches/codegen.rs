@@ -219,6 +219,21 @@ fn bench_codegen_for_event_nested(c: &mut Criterion) {
     });
 }
 
+/// Lower the branch-fill fixture once (M29: the branch-mount fill
+/// coordination — the child's fill-callback arm, the props-channel wiring,
+/// and the two use-site panels ride generate_module).
+fn bench_codegen_branch_fill_child(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/branch-fill-child/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "branch-fill-child.tsx").expect("fixture lowers");
+    c.bench_function("codegen/branch-fill-child", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("branch-fill-child codegens");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_codegen,
@@ -234,6 +249,7 @@ criterion_group!(
     bench_codegen_per_mount_fill_ref,
     bench_codegen_per_mount_nested_fill_ref,
     bench_codegen_for_event_item_branch,
-    bench_codegen_for_event_nested
+    bench_codegen_for_event_nested,
+    bench_codegen_branch_fill_child
 );
 criterion_main!(benches);
