@@ -295,6 +295,21 @@ fn bench_codegen_branch_fill_class(c: &mut Criterion) {
     });
 }
 
+/// Lower the style branch-fill fixture once (ADR-0048: the style lift for
+/// branch-fill content — the style-bind delivery spelling, the per-outlet
+/// mirrors and the `set_style_dyn` application arm ride generate_module).
+fn bench_codegen_branch_fill_style(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/branch-fill-style/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "branch-fill-style.tsx").expect("fixture lowers");
+    c.bench_function("codegen/branch-fill-style", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("branch-fill-style codegens");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_codegen,
@@ -315,6 +330,7 @@ criterion_group!(
     bench_codegen_branch_fill_child,
     bench_codegen_branch_fill_reactive,
     bench_codegen_branch_fill_attr,
-    bench_codegen_branch_fill_class
+    bench_codegen_branch_fill_class,
+    bench_codegen_branch_fill_style
 );
 criterion_main!(benches);
