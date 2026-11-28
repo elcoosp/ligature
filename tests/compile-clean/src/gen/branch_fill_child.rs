@@ -61,7 +61,8 @@ pub mod generated {
                         fill_f2_d0_l0_o0: ::core::option::Option::Some(
                             ::alloc::boxed::Box::new(|
                                 h: &mut dyn ::lig_runtime::Host,
-                                b: &mut ::lig_runtime::Fragment|
+                                b: &mut ::lig_runtime::Fragment,
+                                _vals: &[::lig_runtime::FillVal]|
                             {
                                 b.mount_slot(
                                     h,
@@ -109,12 +110,13 @@ pub mod generated {
         pub ev: ::lig_runtime::EvData,
         pub frag: ::lig_runtime::Fragment,
         fill_f2_d0_l0_o0: ::core::option::Option<::lig_runtime::BranchFill>,
+        fill_vals_f2_d0_l0_o0: ::alloc::vec::Vec<::lig_runtime::FillVal>,
     }
     #[derive(Default)]
     pub struct PanelProps {
         pub fill_f2_d0_l0_o0: ::core::option::Option<::lig_runtime::BranchFill>,
     }
-    const Panel_N_REACTIONS: usize = 2usize;
+    const Panel_N_REACTIONS: usize = 3usize;
     pub static Panel_TPL_T1: &[::lig_runtime::TplNode] = &[
         ::lig_runtime::TplNode::Element {
             tag: "em",
@@ -147,18 +149,28 @@ pub mod generated {
     static Panel_HOLE_ANCHORS_F4: &[&[::lig_runtime::AnchorStep]] = &[];
     static Panel_BRANCH_ANCHORS_F4: &[&[::lig_runtime::AnchorStep]] = &[];
     static Panel_SCHEDULE: ::lig_runtime::Schedule = ::lig_runtime::Schedule {
-        order: &[2u8, 3u8],
-        writes: &[0u64, 0u64, 0u64, 0u64],
-        writes_hi: &[0u64, 0u64, 0u64, 0u64],
+        order: &[2u8, 3u8, 4u8],
+        writes: &[0u64, 0u64, 0u64, 0u64, 0u64],
+        writes_hi: &[0u64, 0u64, 0u64, 0u64, 0u64],
     };
     const Panel_READS_ON: u64 = 4u64;
     const Panel_R2_BIND_D0: u8 = 2u8;
     const Panel_R3_BIND_D0: u8 = 3u8;
+    const Panel_R4_BFILL_D0_L0_O0: u8 = 4u8;
     impl Panel {
         /// Generated setter — the only write path for this signal (§9.2).
         pub fn set_on(&mut self, v: bool) {
             self.on = v;
             self.frag.mark_mask(4u64);
+        }
+        /// Generated setter — the only write path for this outlet's
+        /// branch-fill value mirrors (ADR-0045); marks the value tick.
+        pub fn set_fill_vals_f2_d0_l0_o0(
+            &mut self,
+            vals: ::alloc::vec::Vec<::lig_runtime::FillVal>,
+        ) {
+            self.fill_vals_f2_d0_l0_o0 = vals;
+            self.frag.mark_mask(0x10);
         }
         /// Run-once build (C4): executes top-to-bottom; reactivity lives
         /// exclusively in reactions. M7 phases: child attach (M10 — each
@@ -172,6 +184,7 @@ pub mod generated {
                 on: true,
                 ev: ::lig_runtime::EvData::new(),
                 fill_f2_d0_l0_o0: props.fill_f2_d0_l0_o0,
+                fill_vals_f2_d0_l0_o0: ::alloc::vec::Vec::new(),
                 frag: ::lig_runtime::Fragment::new(
                     h,
                     Panel_TPL_T3,
@@ -212,7 +225,7 @@ pub mod generated {
                         }
                     }
                     if did_mount {
-                        self.frag.mark_mask(0x8);
+                        self.frag.mark_mask(0x18);
                         if let Some(b) = (::core::option::Option::Some(&mut self.frag))
                             .and_then(|f| f.branch_mut(0usize))
                         {
@@ -220,7 +233,7 @@ pub mod generated {
                                 .fill_f2_d0_l0_o0
                                 .as_mut()
                             {
-                                fill(h, b);
+                                fill(h, b, &self.fill_vals_f2_d0_l0_o0);
                             } else {
                                 b.mount_slot(
                                     h,
@@ -231,6 +244,16 @@ pub mod generated {
                                     Panel_BRANCH_ANCHORS_F4,
                                 );
                             }
+                        }
+                    }
+                }
+                Panel_R4_BFILL_D0_L0_O0 => {
+                    if let Some(b) = self.frag.branch_mut(0usize) {
+                        if let ::core::option::Option::Some(fill) = self
+                            .fill_f2_d0_l0_o0
+                            .as_mut()
+                        {
+                            fill(h, b, &self.fill_vals_f2_d0_l0_o0);
                         }
                     }
                 }
