@@ -38,6 +38,9 @@ impl Host for CountingHost {
     fn set_style_dyn(&mut self, _node: NodeId, _props: &[(u32, PropVal<'_>)]) {
         self.commits += 1;
     }
+    fn set_style_str(&mut self, _node: NodeId, _css: &str) {
+        self.commits += 1;
+    }
     fn set_html(&mut self, _node: NodeId, _html: &str) {
         self.commits += 1;
     }
