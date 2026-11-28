@@ -988,6 +988,11 @@ enum ItemSurface {
     /// per outer item inside the replay. Its own branch legs and nested
     /// Fors get `Deep` (the one-level surface).
     NestedBody,
+    /// The body of a For hanging DIRECTLY on a NESTED list body (M30,
+    /// per-item³): its own events admit — the L3 list mounts per inner item
+    /// inside the inner replay. Its own branch legs and nested Fors get
+    /// `Deep` (the boundary moves, it does not disappear).
+    DoublyNestedBody,
     Deep,
 }
 
@@ -2656,7 +2661,10 @@ impl ComponentLowering<'_> {
         let in_list_item = !matches!(surface, ItemSurface::Outside);
         let owner_direct = matches!(
             surface,
-            ItemSurface::Body | ItemSurface::Leg | ItemSurface::NestedBody
+            ItemSurface::Body
+                | ItemSurface::Leg
+                | ItemSurface::NestedBody
+                | ItemSurface::DoublyNestedBody
         );
         let (dynamics, children) = {
             let f = &self.module.fragments[frag.get() as usize];
@@ -2681,12 +2689,13 @@ impl ComponentLowering<'_> {
                 | DynamicKind::Component(_) => None,
                 DynamicKind::Event { .. } => (in_list_item && !owner_direct).then(|| {
                     "event handlers beyond the composed list item body, its direct \
-                         branch legs, and nested list bodies are not admitted — per-item \
-                         dispatch covers the body's own handler, the legs' own handlers \
-                         (the M27 per-item × per-mount lift), and the nested list \
-                         bodies' own handlers (the M28 per-item × per-item lift); the \
-                         legs' subtrees, the nested bodies' own branches, and \
-                         doubly-nested lists keep the denial (the LIG-E118 discipline)"
+                         branch legs, and doubly-nested list bodies are not admitted — \
+                         per-item dispatch covers the body's own handler, the legs' own \
+                         handlers (the M27 per-item × per-mount lift), and the nested \
+                         list bodies' own handlers (the M28 per-item × per-item lift and \
+                         the M30 per-item³ lift); the legs' subtrees, the nested bodies' \
+                         own branches, and triply-nested lists keep the denial (the \
+                         LIG-E118 discipline)"
                         .to_string()
                 }),
                 DynamicKind::Slot { .. } => (in_list_item && !owner_direct).then(|| {
@@ -2728,15 +2737,16 @@ impl ComponentLowering<'_> {
                 match &d.kind {
                     DynamicKind::If(i) => {
                         // M27: the body's direct legs carry the surface (one
-                        // level — a leg's own legs land in `Deep`). M28: a
-                        // NESTED body's legs stay denied (the nested surface
-                        // is the inner body's own events only).
+                        // level — a leg's own legs land in `Deep`). M28/M30:
+                        // a NESTED body's legs stay denied (the nested
+                        // surface is the nested body's own events only).
                         let leg_surface = match surface {
                             ItemSurface::Body => ItemSurface::Leg,
                             ItemSurface::Outside => ItemSurface::Outside,
-                            ItemSurface::Leg | ItemSurface::NestedBody | ItemSurface::Deep => {
-                                ItemSurface::Deep
-                            }
+                            ItemSurface::Leg
+                            | ItemSurface::NestedBody
+                            | ItemSurface::DoublyNestedBody
+                            | ItemSurface::Deep => ItemSurface::Deep,
                         };
                         structural.push((i.then, leg_surface));
                         if let Some(el) = i.else_ {
@@ -2747,14 +2757,19 @@ impl ComponentLowering<'_> {
                         // M28: the body of a For hanging DIRECTLY on a list
                         // item body admits its own events (per-item ×
                         // per-item — the inner list mounts per outer item
-                        // inside the replay); a nested body's own nested
-                        // Fors stay `Deep` (one level).
+                        // inside the replay). M30: the body of a For hanging
+                        // DIRECTLY on a NESTED body admits its own events
+                        // too (per-item³ — the L3 list mounts per inner item
+                        // inside the inner replay); a doubly-nested body's
+                        // own nested Fors stay `Deep` (the boundary moves,
+                        // it does not disappear).
                         let body_surface = match surface {
                             ItemSurface::Outside => ItemSurface::Body,
                             ItemSurface::Body => ItemSurface::NestedBody,
-                            ItemSurface::Leg | ItemSurface::NestedBody | ItemSurface::Deep => {
-                                ItemSurface::Deep
-                            }
+                            ItemSurface::NestedBody => ItemSurface::DoublyNestedBody,
+                            ItemSurface::Leg
+                            | ItemSurface::DoublyNestedBody
+                            | ItemSurface::Deep => ItemSurface::Deep,
                         };
                         structural.push((fo.body, body_surface));
                     }
