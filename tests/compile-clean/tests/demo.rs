@@ -4,12 +4,12 @@
 
 use compile_clean::{
     branch_fill_attr, branch_fill_child, branch_fill_class, branch_fill_reactive,
-    branch_fill_style, component_use, counter, dynamic_style, effect_multi, event_object,
-    for_composed_content, for_event, for_event_composed, for_event_cube, for_event_item_branch,
-    for_event_nested, for_keyed, for_list, list_component, list_slot, per_mount_fill_ref,
-    per_mount_nested_fill_ref, show_else, slots_branch_component, slots_branch_outlet,
-    slots_component, slots_dynamic, slots_named, slots_nested, slots_structural, template_ref,
-    v_model,
+    branch_fill_style, branch_fill_whole_style, component_use, counter, dynamic_style,
+    effect_multi, event_object, for_composed_content, for_event, for_event_composed,
+    for_event_cube, for_event_item_branch, for_event_nested, for_keyed, for_list, list_component,
+    list_slot, per_mount_fill_ref, per_mount_nested_fill_ref, show_else, slots_branch_component,
+    slots_branch_outlet, slots_component, slots_dynamic, slots_named, slots_nested,
+    slots_structural, template_ref, v_model,
 };
 use lig_runtime::{EvData, SlotOrigin, key_hash};
 use mock_host::{Commit, MockHost};
@@ -2007,6 +2007,113 @@ fn style_branch_fill_delivers_and_reapplies_the_delivered_value() {
             .is_some_and(|props| props.iter().any(|(_, v)| v == "navy")),
         "the fresh skeleton re-applied the current mirrors: {:?}",
         h.style_dyn_of(fill.hole(0))
+    );
+    assert_eq!(
+        h.count_kind("Create"),
+        creates + destroyed_since,
+        "the remount rebuilt exactly the surface the unmount destroyed"
+    );
+    // The twin rode the whole cycle untouched.
+    let bare = app.panel_2.frag.branch(0).expect("twin branch mounted");
+    assert_eq!(
+        bare.slot_origin(0),
+        Some(SlotOrigin::Fallback),
+        "the unfilled twin's fallback is untouched"
+    );
+}
+
+/// The M35 whole-style protocol contract, end to end (ADR-0049 — the M31
+/// bullet's LAST carried kind): a whole-object style bind (`style={expr}` —
+/// one string-typed expression carrying the whole style) inside a
+/// branch-outlet fill compiles, the parent's prop-pass arm delivers the
+/// evaluated style text through the child's per-outlet mirrors
+/// (`FillVal::Str` — the value IS the style text, §8.1), the child's
+/// branch-mount arm mounts the fill AND applies it wholesale
+/// (`set_style_str`, the whole-style run arm's spelling), re-delivery
+/// re-applies through the value tick without a branch flip, and a
+/// child-driven branch cycle remounts the skeleton with the CURRENT mirrors
+/// synchronously. Pre-M35 the shape denied with one precise reason
+/// (fail-closed — the family had no application spelling anywhere, the M2
+/// rule).
+#[test]
+fn whole_style_branch_fill_delivers_and_reapplies_the_delivered_text() {
+    let mut h = MockHost::new();
+    let mut app =
+        branch_fill_whole_style::App::build(&mut h, branch_fill_whole_style::AppProps::default());
+    // The branch mounted at build (on = true); the fill carries the whole
+    // style the parent's prop-pass arm delivered during the init flush.
+    let filled = app.panel.frag.branch(0).expect("branch mounted at build");
+    assert_eq!(
+        filled.slot_origin(0),
+        Some(SlotOrigin::Fill),
+        "the registered callback mounted the fill at branch mount"
+    );
+    let fill = filled.slot_fill(0).expect("the whole-style fill mounted");
+    assert_eq!(
+        h.style_str_of(fill.hole(0)),
+        Some("color: crimson"),
+        "the delivered whole style landed on the fill hole: {:?}",
+        h.style_str_of(fill.hole(0))
+    );
+    // The unfilled twin keeps its fallback (byte-for-behavior M29/M31-M34).
+    let bare = app.panel_2.frag.branch(0).expect("twin branch mounted");
+    assert_eq!(
+        bare.slot_origin(0),
+        Some(SlotOrigin::Fallback),
+        "the unfilled outlet keeps its fallback"
+    );
+    // Re-delivery without a branch flip: the parent's prop-pass arm delivers
+    // the new style text, the child's value tick re-applies it.
+    let creates_before = h.count_kind("Create");
+    let destroys_before = h.count_kind("Destroy");
+    app.set_theme("color: navy".into());
+    lig_runtime::flush(&mut app, &mut h);
+    let filled = app.panel.frag.branch(0).expect("branch still mounted");
+    let fill = filled.slot_fill(0).expect("the fill survives the delivery");
+    assert_eq!(
+        h.style_str_of(fill.hole(0)),
+        Some("color: navy"),
+        "the re-delivered whole style re-applied through the value tick: {:?}",
+        h.style_str_of(fill.hole(0))
+    );
+    assert_eq!(
+        h.count_kind("Create"),
+        creates_before,
+        "a whole-style re-delivery rebuilds nothing"
+    );
+    assert_eq!(
+        h.count_kind("Destroy"),
+        destroys_before,
+        "a whole-style re-delivery disposes nothing"
+    );
+    // Child-driven branch cycle: the flip arm mounts the fresh skeleton,
+    // hands it the CURRENT mirrors, and marks the value tick — the fill
+    // comes back with the last delivered text, synchronously.
+    let creates = h.count_kind("Create");
+    app.panel.set_on(false);
+    lig_runtime::flush(&mut app.panel, &mut h);
+    assert!(!app.panel.frag.branch_is(0), "the branch unmounted");
+    let destroyed_since = h.count_kind("Destroy") - destroys_before;
+    assert!(
+        destroyed_since > 0,
+        "the branch and its fill were torn down with it"
+    );
+    app.panel.set_on(true);
+    lig_runtime::flush(&mut app.panel, &mut h);
+    let remounted = app.panel.frag.branch(0).expect("branch remounted");
+    assert_eq!(
+        remounted.slot_origin(0),
+        Some(SlotOrigin::Fill),
+        "the callback re-mounts the fill on the fresh branch"
+    );
+    let fill = remounted
+        .slot_fill(0)
+        .expect("the whole-style fill remounted");
+    assert_eq!(
+        h.style_str_of(fill.hole(0)),
+        Some("color: navy"),
+        "the fresh skeleton re-applied the current mirrors: {:?}",
+        h.style_str_of(fill.hole(0))
     );
     assert_eq!(
         h.count_kind("Create"),
