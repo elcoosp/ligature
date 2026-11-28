@@ -4,10 +4,11 @@
 
 use compile_clean::{
     branch_fill_child, component_use, counter, dynamic_style, effect_multi, event_object,
-    for_composed_content, for_event, for_event_composed, for_event_item_branch, for_event_nested,
-    for_keyed, for_list, list_component, list_slot, per_mount_fill_ref, per_mount_nested_fill_ref,
-    show_else, slots_branch_component, slots_branch_outlet, slots_component, slots_dynamic,
-    slots_named, slots_nested, slots_structural, template_ref, v_model,
+    for_composed_content, for_event, for_event_composed, for_event_cube, for_event_item_branch,
+    for_event_nested, for_keyed, for_list, list_component, list_slot, per_mount_fill_ref,
+    per_mount_nested_fill_ref, show_else, slots_branch_component, slots_branch_outlet,
+    slots_component, slots_dynamic, slots_named, slots_nested, slots_structural, template_ref,
+    v_model,
 };
 use lig_runtime::{EvData, SlotOrigin, key_hash};
 use mock_host::{Commit, MockHost};
@@ -1617,5 +1618,156 @@ fn branch_fill_child_mounts_the_fill_per_branch_mount() {
         bare.slot_origin(0),
         Some(SlotOrigin::Fallback),
         "the unfilled twin's fallback is untouched"
+    );
+}
+
+/// The M30 cube-list contract, end to end: a `For` on the NESTED body mounts
+/// PER INNER ITEM through the inner replay (the L3 reconcile addresses the
+/// inner item fragment's own list table — the per-item-cube state is the
+/// fragment-per-item itself), the L3 binds apply with all three items
+/// substituted, each L3 handler attaches per fresh inner-inner item, and
+/// dispatch rides the index-TRIPLE-addressed fire fn. A branch-less keyed
+/// diff at ANY level repositions the same fragments, the recursive teardown
+/// disposes every level with its item, and a fresh remount re-attaches
+/// exactly once. (ADR-0043, "Carried gaps unchanged": per-item³ lists —
+/// the next level of the M28 mechanism.)
+#[test]
+fn cube_list_events_mount_and_dispatch_per_item_cube() {
+    let mut h = MockHost::new();
+    let mut app = for_event_cube::generated::Cube::build(
+        &mut h,
+        for_event_cube::generated::CubeProps::default(),
+    );
+    // One group [[alpha, beta]]; the outer item (the ul body fragment)
+    // carries the inner table, each inner item (the li fragment) carries its
+    // own L3 table, and the spans carry their binds applied.
+    let outer = app.frag.list_item(0, 0).expect("the outer item mounted");
+    assert_eq!(
+        outer.list_len(0),
+        1,
+        "the group's single inner list mounted on the item's own table"
+    );
+    let li = outer.list_item(0, 0).expect("the li item mounted");
+    assert_eq!(
+        li.list_len(0),
+        2,
+        "alpha/beta mounted on the li fragment's own table"
+    );
+    let beta = li.list_item(0, 1).expect("the second span mounted");
+    assert_eq!(h.text_of(beta.hole(1)), Some("beta"), "the L3 bind applied");
+    // One attach per fresh inner-inner item, at the cube insert arm.
+    let attaches: Vec<_> = h
+        .commits
+        .iter()
+        .filter(|c| matches!(c, Commit::Attach { .. }))
+        .collect();
+    assert_eq!(attaches.len(), 2, "one attach per fresh span: {h:?}");
+    // Dispatch rides the index-TRIPLE-addressed fire fn: outer 0, inner 0,
+    // inner-inner 1.
+    app.fire_f3_d0(&mut h, 0, 0, 1, &EvData::new())
+        .expect("the dispatch converges");
+    assert_eq!(app.picked, "beta", "the live triple dispatched beta");
+    // A stale index at ANY level is a no-op (the sources no longer have the
+    // triple) — never a panic.
+    app.fire_f3_d0(&mut h, 3, 0, 0, &EvData::new())
+        .expect("the dispatch converges");
+    app.fire_f3_d0(&mut h, 0, 9, 0, &EvData::new())
+        .expect("the dispatch converges");
+    app.fire_f3_d0(&mut h, 0, 0, 9, &EvData::new())
+        .expect("the dispatch converges");
+    assert_eq!(app.picked, "beta", "stale triples are no-ops, not panics");
+    // A fresh outer item mounts its own inner list, its li, and the li's L3
+    // list with its own attach — the replay fans out over every live item.
+    app.set_groups(vec![
+        vec![vec!["alpha".into(), "beta".into()]],
+        vec![vec!["gamma".into()]],
+    ]);
+    lig_runtime::flush(&mut app, &mut h);
+    // The second group's li fragment carries gamma's L3 table; the first
+    // group's beta span node rides the move check below (node ids are
+    // `Copy`).
+    let second_len = {
+        let second = app
+            .frag
+            .list_item(0, 1)
+            .expect("the fresh outer item mounted");
+        let second_li = second.list_item(0, 0).expect("the fresh li mounted");
+        let len = second_li.list_len(0);
+        assert_eq!(len, 1, "gamma mounted on the fresh li's own table");
+        len
+    };
+    assert_eq!(second_len, 1, "the fresh li's own table carries gamma");
+    app.fire_f3_d0(&mut h, 1, 0, 0, &EvData::new())
+        .expect("the dispatch converges");
+    assert_eq!(app.picked, "gamma", "the fresh triple dispatches");
+    // A keyed diff at the L3 level repositions the SAME fragments: the first
+    // group's li reorders its spans without a rebuild.
+    let beta_node = app
+        .frag
+        .list_item(0, 0)
+        .and_then(|f| f.list_item(0, 0))
+        .and_then(|f| f.list_item(0, 1))
+        .map(|f| f.hole(1))
+        .expect("beta's node");
+    app.set_groups(vec![
+        vec![vec!["beta".into(), "alpha".into()]],
+        vec![vec!["gamma".into()]],
+    ]);
+    lig_runtime::flush(&mut app, &mut h);
+    let moved = app
+        .frag
+        .list_item(0, 0)
+        .and_then(|f| f.list_item(0, 0))
+        .and_then(|f| f.list_item(0, 0))
+        .map(|f| f.hole(1))
+        .expect("the moved span's fragment");
+    assert_eq!(
+        moved, beta_node,
+        "the keyed L3 move repositions the same fragment"
+    );
+    assert_eq!(
+        app.frag
+            .list_item(0, 0)
+            .and_then(|f| f.list_item(0, 0))
+            .and_then(|f| f.list_item(0, 0))
+            .map(|f| h.text_of(f.hole(1))),
+        Some(Some("beta")),
+        "beta now sits at index 0 with its text"
+    );
+    // Removing the outer item disposes its inner tables with it (the item
+    // teardown is recursive — every level goes with its item).
+    app.set_groups(vec![]);
+    lig_runtime::flush(&mut app, &mut h);
+    assert_eq!(app.frag.list_len(0), 0, "both outer items removed");
+    // A fresh outer item re-mounts every level and re-attaches exactly once
+    // — never the disposed nodes.
+    let before = h
+        .commits
+        .iter()
+        .filter(|c| matches!(c, Commit::Attach { .. }))
+        .count();
+    app.set_groups(vec![vec![vec!["again".into()]]]);
+    lig_runtime::flush(&mut app, &mut h);
+    let fresh = app
+        .frag
+        .list_item(0, 0)
+        .and_then(|f| f.list_item(0, 0))
+        .expect("the fresh li mounted");
+    assert_eq!(fresh.list_len(0), 1, "the fresh L3 list mounted");
+    let after = h
+        .commits
+        .iter()
+        .filter(|c| matches!(c, Commit::Attach { .. }))
+        .count();
+    assert_eq!(
+        after,
+        before + 1,
+        "the fresh inner-inner item attached exactly once"
+    );
+    app.fire_f3_d0(&mut h, 0, 0, 0, &EvData::new())
+        .expect("the dispatch converges");
+    assert_eq!(
+        app.picked, "again",
+        "the fresh item's handler dispatches the live triple"
     );
 }
