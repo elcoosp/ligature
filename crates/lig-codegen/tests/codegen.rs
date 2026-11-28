@@ -1047,6 +1047,162 @@ export function Panel({ flag }) {
 }
 
 #[test]
+fn child_branch_outlet_fill_with_attribute_bind_compiles_and_delivers() {
+    // The attribute lift (ADR-0046 — the M31 report's carried gap:
+    // "Attribute/class/style binds in branch-fill content keep the denial
+    // (the `FillVal` family does not carry their kinds; each is its own
+    // admission lift)"). The plan's acceptance, pinned for the ATTRIBUTE
+    // lift: an attribute bind inside a branch-outlet fill COMPILES — the
+    // parent evaluates the bind in its prop-pass arm and delivers the value
+    // through the child's props channel (`FillVal` mirrors), and the
+    // child's branch-mount arm mounts the fill AND writes the attribute.
+    // The other kinds of the same bullet (class/style binds, events, refs)
+    // keep the denial until their own lift.
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  const [on, setOn] = createSignal(true);
+  const [count, setCount] = createSignal(7);
+  return (
+    <Panel flag={on()} header={<b data-count={count()}>tally</b>} />
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_attr.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    // The parent registers the state-carrying callback and delivers the
+    // evaluated attribute bind through the per-outlet mirrors (the numeric
+    // attribute spelling, matching the element-attr run arm's `AttrVal::Num`).
+    assert!(
+        text.contains("as ::lig_runtime::BranchFill"),
+        "the parent registers the branch-fill callback: {text}"
+    );
+    assert!(
+        text.contains("::lig_runtime::FillVal::Num("),
+        "the prop-pass arm delivers the evaluated attribute bind as a Num value: {text}"
+    );
+    assert!(
+        text.contains("set_fill_vals_f"),
+        "the child exposes the generic per-outlet value setter: {text}"
+    );
+    // The callback's application arm writes the attribute on the fill hole
+    // with its key — the same set_attr spelling the element-attr run arm uses.
+    assert!(
+        text.contains("::lig_runtime::AttrVal::Num("),
+        "the callback arm applies the delivered value as AttrVal::Num: {text}"
+    );
+    assert!(
+        text.contains("set_attr(") && text.contains("\"data-count\""),
+        "the callback arm writes the attribute under its key: {text}"
+    );
+    // The child's branch-mount arm invokes the callback with the current
+    // mirrors; the value-tick reaction re-applies on re-delivery.
+    assert!(
+        text.contains("fill(h, b, &self.fill_vals_f") && text.contains("_BFILL_D"),
+        "the value tick passes the outlet's mirrors: {text}"
+    );
+}
+
+#[test]
+fn child_branch_outlet_fill_with_class_bind_compiles_and_delivers() {
+    // The class lift (ADR-0047 — the M31 report's carried gap: "Attribute/
+    // class/style binds in branch-fill content keep the denial … each is its
+    // own admission lift"; the M32 report carries the remaining kinds). The
+    // plan's acceptance, pinned for the CLASS lift: a class bind inside a
+    // branch-outlet fill COMPILES — the parent evaluates the bind in its
+    // prop-pass arm and delivers the value through the child's props channel
+    // (`FillVal::Str` mirrors), and the child's branch-mount arm mounts the
+    // fill AND writes the class. Style binds (the bullet's last kind) keep
+    // the denial until their own lift.
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  const [on, setOn] = createSignal(true);
+  const [cls, setCls] = createSignal("hot");
+  return (
+    <Panel flag={on()} header={<b class={cls()}>tally</b>} />
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_class.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    // The parent registers the state-carrying callback and delivers the
+    // evaluated class bind through the per-outlet mirrors (the Str spelling).
+    assert!(
+        text.contains("as ::lig_runtime::BranchFill"),
+        "the parent registers the branch-fill callback: {text}"
+    );
+    assert!(
+        text.contains("::lig_runtime::FillVal::Str("),
+        "the prop-pass arm delivers the evaluated class bind as a Str value: {text}"
+    );
+    assert!(
+        text.contains("set_fill_vals_f"),
+        "the child exposes the generic per-outlet value setter: {text}"
+    );
+    // The callback's application arm writes the class on the fill hole —
+    // the same set_class spelling the class run arm uses.
+    assert!(
+        text.contains("set_class("),
+        "the callback arm applies the delivered value as the hole's class: {text}"
+    );
+    // The child's branch-mount arm invokes the callback with the current
+    // mirrors; the value-tick reaction re-applies on re-delivery.
+    assert!(
+        text.contains("fill(h, b, &self.fill_vals_f") && text.contains("_BFILL_D"),
+        "the value tick passes the outlet's mirrors: {text}"
+    );
+}
+
+#[test]
+fn child_branch_outlet_fill_with_style_bind_stays_denied() {
+    // Boundary of the class lift (ADR-0047): the M31 bullet's last kind —
+    // style binds (StyleProp/Style) — keeps the precise denial until its own
+    // lift; the callback cannot apply a delivered style (the value families
+    // and the const-layout tables are their own protocol).
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  const [on, setOn] = createSignal(true);
+  const [color, setColor] = createSignal("crimson");
+  return (
+    <Panel flag={on()} header={<b style={{ color: color() }}>tally</b>} />
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_style.tsx").expect("lower");
+    let err = lig_codegen::generate_module(&module)
+        .expect_err("style-carrying fill content for a branch outlet stays denied");
+    assert!(
+        err.to_string().contains(
+            "the branch-fill callback mounts parent statics and applies delivered values only"
+        ),
+        "the precise reason names the protocol boundary: {err}"
+    );
+}
+
+#[test]
 fn unfilled_child_branch_outlets_keep_their_fallback() {
     // M29 keeps the child-side fallback mount byte-for-behavior: a use site
     // that does not fill the branch outlet registers no callback, and the
