@@ -58,19 +58,42 @@ pub trait ComponentUnit: Reactions {
     fn fragment(&mut self) -> &mut Fragment;
 }
 
-/// The branch-mount fill callback (M29, the ADR-0024 §4 coordination): the
-/// parent-authored mount a use site registers on a child instance for one
-/// branch-internal outlet, which the child's branch-mount arm invokes with
-/// the freshly mounted branch fragment.
+/// One delivered fill value (the state-carrying protocol, ADR-0045): the
+/// current value of one parent-authored bind, evaluated on the parent's own
+/// reaction surface and delivered through the child's per-outlet mirror.
 ///
-/// The callback is deliberately state-free — `&mut dyn Host` plus the
-/// branch [`Fragment`] are its whole world. Parent-authored binds, events
-/// and refs cannot ride it (they would need parent state, and "the child
-/// cannot evaluate parent-authored binds or reach parent instance state",
-/// ADR-0024 §4): the generated closure mounts static content with
-/// [`Fragment::mount_slot`] and nothing else, which is the contract the
+/// The variant set is the text-bind family the protocol carries — an integer
+/// (the generated closure formats it through
+/// [`format_i64`](crate::format_i64) against a stack buffer) or an owned
+/// string. Events, refs and attribute/class/style binds stay outside the
+/// protocol: the callback cannot attach parent-owned records (ADR-0024 §4),
+/// so they keep the fail-closed denial.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FillVal {
+    /// An integer bind value (the numeric text-bind family).
+    Int(i64),
+    /// A text bind value, delivered owned — the child's mirror holds it
+    /// between deliveries and the closure borrows it for the write.
+    Str(alloc::string::String),
+}
+
+/// The branch-mount fill callback (M29, the ADR-0024 §4 coordination; grown
+/// by the state-carrying protocol, ADR-0045): the parent-authored mount a
+/// use site registers on a child instance for one branch-internal outlet,
+/// which the child's branch-mount arm invokes with the freshly mounted
+/// branch fragment and the outlet's current value mirrors.
+///
+/// The closure is deliberately state-free beyond the delivered slice —
+/// `&mut dyn Host`, the branch [`Fragment`] and the values are its whole
+/// world. Parent-authored binds cannot be evaluated inside it (they would
+/// need parent state, and "the child cannot evaluate parent-authored binds
+/// or reach parent instance state", ADR-0024 §4): the parent evaluates them
+/// in its own prop-pass arms and delivers the results as
+/// [`FillVal`]s through the child's per-outlet mirrors; the generated
+/// closure mounts static content with [`Fragment::mount_slot`] and writes
+/// the delivered values into the fill's holes, which is the contract the
 /// codegen validation enforces before registering one.
-pub type BranchFill = Box<dyn FnMut(&mut dyn Host, &mut Fragment)>;
+pub type BranchFill = Box<dyn FnMut(&mut dyn Host, &mut Fragment, &[FillVal])>;
 
 /// A mounted component: the state one `build` produced, behind the
 /// lifecycle front — mount once, drive through [`Mounted::update`] /
@@ -157,12 +180,13 @@ impl<C: ComponentUnit> Mounted<C> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ComponentUnit, Mounted};
+    use super::{BranchFill, ComponentUnit, FillVal, Mounted};
     use crate::dirty::DirtySet;
     use crate::fragment::Fragment;
     use crate::host::{Host, NodeId, TemplateDesc};
     use crate::schedule::{Reactions, Schedule};
     use crate::template::{AnchorStep, TplNode};
+    use alloc::boxed::Box;
     use alloc::string::{String, ToString};
     use alloc::vec::Vec;
 
@@ -490,5 +514,95 @@ mod tests {
         let created = h.created().len();
         m.dispose(&mut h);
         assert_eq!(h.destroyed().len(), created, "dispose still totals");
+    }
+
+    #[test]
+    fn branch_fill_applies_delivered_values_into_the_mounted_fill() {
+        // The state-carrying contract (ADR-0045): the callback receives the
+        // outlet's value mirrors with the freshly mounted branch fragment,
+        // mounts the parent-authored skeleton, and writes the delivered
+        // values into the fill's holes — the whole protocol at the runtime
+        // level, no parent state in reach.
+        static FILL_TPL: &[TplNode] = &[TplNode::Element {
+            tag: "b",
+            attrs: &[],
+            style: None,
+            children: &[TplNode::Marker],
+        }];
+        static FILL_HOLES: &[&[AnchorStep]] = &[&[AnchorStep::Down(0)]];
+        static FILL_BRANCHES: &[&[AnchorStep]] = &[];
+        static LOCAL_BRANCH_TPL: &[TplNode] = &[TplNode::Element {
+            tag: "p",
+            attrs: &[],
+            style: None,
+            children: &[TplNode::Marker],
+        }];
+
+        let mut h = RecHost::default();
+        let mut m = Mounted::mount(&mut h, Mini::build);
+        m.state()
+            .fragment()
+            .mount_branch(&mut h, 0, LOCAL_BRANCH_TPL, &[], &[]);
+
+        // The generated closure spelling: mount (idempotent) + apply the
+        // delivered slice through the fill accessor.
+        let mut fill: BranchFill =
+            Box::new(|h: &mut dyn Host, b: &mut Fragment, vals: &[FillVal]| {
+                b.mount_slot(
+                    h,
+                    0,
+                    crate::fragment::SlotOrigin::Fill,
+                    FILL_TPL,
+                    FILL_HOLES,
+                    FILL_BRANCHES,
+                );
+                if let Some(FillVal::Int(v)) = vals.first()
+                    && let Some(f) = b.slot_fill_mut(0)
+                {
+                    let mut buf = [0u8; 20];
+                    f.set_text(h, 0, crate::format_i64(&mut buf, *v));
+                }
+                if let Some(FillVal::Str(s)) = vals.first()
+                    && let Some(f) = b.slot_fill_mut(0)
+                {
+                    f.set_text(h, 0, s);
+                }
+            });
+        let branch = m.state().fragment().branch_mut(0).expect("branch mounted");
+        fill(&mut h, branch, &[FillVal::Int(41)]);
+        let texts: Vec<&str> = h
+            .commits
+            .iter()
+            .filter_map(|c| match c {
+                Commit::Text(_, t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            texts.last().copied(),
+            Some("41"),
+            "the delivered value landed"
+        );
+        // Re-delivery re-applies through the same callback — the value-tick
+        // shape — with the branch already mounted (mount_slot idempotence).
+        let branch = m
+            .state()
+            .fragment()
+            .branch_mut(0)
+            .expect("branch still mounted");
+        fill(&mut h, branch, &[FillVal::Str("live".into())]);
+        let texts: Vec<&str> = h
+            .commits
+            .iter()
+            .filter_map(|c| match c {
+                Commit::Text(_, t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            texts.last().copied(),
+            Some("live"),
+            "re-delivery re-applies"
+        );
     }
 }
