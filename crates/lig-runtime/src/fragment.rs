@@ -357,6 +357,12 @@ impl Fragment {
         host.set_style_dyn(self.hole(hole_index), props);
     }
 
+    /// Apply a whole style through a hole (ADR-0049 — the whole-object style
+    /// family; prev-diffed by generated code like every bind commit).
+    pub fn set_style_str(&self, host: &mut dyn Host, hole_index: usize, css: &str) {
+        host.set_style_str(self.hole(hole_index), css);
+    }
+
     /// Attach an event handler to a hole's node; records the slot.
     pub fn attach(
         &mut self,
@@ -752,6 +758,7 @@ mod tests {
         fn set_style_dyn(&mut self, _node: NodeId, _props: &[(u32, PropVal<'_>)]) {
             self.styles_dyn.push(1);
         }
+        fn set_style_str(&mut self, _node: NodeId, _css: &str) {}
         fn set_html(&mut self, node: NodeId, html: &str) {
             self.htmls.push((node, html.to_string()));
         }
