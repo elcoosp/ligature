@@ -178,6 +178,20 @@ impl MockHost {
         })
     }
 
+    /// The latest value set on a node for one attribute key (the ADR-0046
+    /// attribute-delivery assertions read the delivered value back).
+    #[must_use]
+    pub fn attr_of(&self, node: NodeId, key: &str) -> Option<Option<&str>> {
+        self.commits.iter().rev().find_map(|c| match c {
+            Commit::SetAttr {
+                node: n,
+                key: k,
+                val,
+            } if n == &node && k == key => Some(val.as_deref()),
+            _ => None,
+        })
+    }
+
     /// The most recent SetText commit in the stream.
     #[must_use]
     pub fn last_text(&self) -> Option<&str> {
