@@ -2683,6 +2683,7 @@ impl ComponentLowering<'_> {
                 | DynamicKind::Attr { .. }
                 | DynamicKind::Class
                 | DynamicKind::StyleProp { .. }
+                | DynamicKind::Style
                 | DynamicKind::Ref
                 | DynamicKind::If(_)
                 | DynamicKind::For(_)
@@ -2705,8 +2706,8 @@ impl ComponentLowering<'_> {
                          outlet out of the body)"
                         .to_string()
                 }),
-                DynamicKind::Children | DynamicKind::PropPass { .. } | DynamicKind::Style => Some(
-                    "children/prop-pass/whole-style dynamics inside slot content are outside the \
+                DynamicKind::Children | DynamicKind::PropPass { .. } => Some(
+                    "children/prop-pass dynamics inside slot content are outside the \
                      admitted subset (M2)"
                         .to_string(),
                 ),
