@@ -295,6 +295,7 @@ mod tests {
         fn set_class(&mut self, _n: NodeId, _c: Option<&str>) {}
         fn set_style(&mut self, _n: NodeId, _s: crate::host::StyleConstId) {}
         fn set_style_dyn(&mut self, _n: NodeId, _p: &[(u32, crate::host::PropVal<'_>)]) {}
+        fn set_style_str(&mut self, _n: NodeId, _css: &str) {}
         fn set_html(&mut self, _n: NodeId, _h: &str) {}
         fn insert(&mut self, _p: NodeId, _c: NodeId, _i: u32) {}
         fn remove(&mut self, _p: NodeId, _c: NodeId) {}
