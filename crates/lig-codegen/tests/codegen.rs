@@ -939,10 +939,11 @@ export function Panel({ flag }) {
         "the callback mounts the fill origin: {text}"
     );
     // The child's mounting arm invokes the registered callback in place of
-    // the fallback mount.
+    // the fallback mount — with the outlet's value mirrors (ADR-0045: the
+    // state-carrying signature; a static fill's mirrors stay empty).
     assert!(
-        text.contains("fill(h, b)"),
-        "the child arm invokes the fill callback: {text}"
+        text.contains("fill(h, b, &self.fill_vals_f"),
+        "the child arm invokes the fill callback with the mirrors: {text}"
     );
     // The fill statics ride the AUTHOR's prefix (parent-authored content);
     // the fallback statics stay on the child's.
@@ -953,19 +954,23 @@ export function Panel({ flag }) {
 }
 
 #[test]
-fn child_branch_outlet_fill_with_reactions_stays_denied() {
-    // M29 boundary: the coordination carries STATICS only — the callback
-    // runs in the child's mounting arm and cannot evaluate parent-authored
-    // binds, attach parent records, or capture parent refs (ADR-0024 §4:
-    // "the child cannot evaluate parent-authored binds or reach parent
-    // instance state"). A reactive fill keeps one precise denial; the
-    // boundary moves, it does not disappear.
+fn child_branch_outlet_reactive_fill_compiles_and_delivers_values() {
+    // The reactive branch-fill protocol (ADR-0045 — the M29/M30 reports'
+    // carried gap: "reactive content in branch-mount fills … the
+    // coordination's own next protocol (state-carrying mount callbacks …)
+    // stays a real design, unstarted"). The plan's acceptance, pinned: a
+    // text bind inside a branch-outlet fill COMPILES — the parent evaluates
+    // the bind in its prop-pass arm and delivers the value through the
+    // child's props channel (`FillVal` mirrors), and the child's
+    // branch-mount arm mounts the fill AND applies the delivered values;
+    // re-deliveries re-apply through the outlet's value-tick reaction
+    // without a branch flip.
     let src = r#"import { Show } from "solid-js";
 export function App() {
   const [on, setOn] = createSignal(true);
-  const [title, setTitle] = createSignal("live");
+  const [count, setCount] = createSignal(7);
   return (
-    <Panel flag={on()} header={<b>{title()}</b>} />
+    <Panel flag={on()} header={<b>{count()}</b>} />
   );
 }
 
@@ -978,12 +983,66 @@ export function Panel({ flag }) {
 }
 "#;
     let module = lig_parse_solid::lower_module(src, "branchfill_reactive.tsx").expect("lower");
-    let err = lig_codegen::generate_module(&module)
-        .expect_err("reactive fill content for a branch outlet stays denied");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    // The parent registers the state-carrying callback: the closure mounts
+    // the skeleton and applies the delivered values (the formatted Int and
+    // the borrowed Str spellings).
     assert!(
-        err.to_string()
-            .contains("the branch-mount callback mounts parent statics only"),
-        "the precise reason names the boundary: {err}"
+        text.contains("as ::lig_runtime::BranchFill"),
+        "the parent registers the branch-fill callback: {text}"
+    );
+    assert!(
+        text.contains("::lig_runtime::FillVal::Int("),
+        "the prop-pass arm delivers the evaluated bind as an Int value: {text}"
+    );
+    assert!(
+        text.contains("set_fill_vals_f"),
+        "the child exposes the generic per-outlet value setter: {text}"
+    );
+    // The child's branch-mount arm invokes the callback with the current
+    // mirrors; the value-tick reaction re-applies on re-delivery.
+    assert!(
+        text.contains("fill(h, b, &self.fill_vals_f"),
+        "the child arm passes the outlet's value mirrors: {text}"
+    );
+    assert!(
+        text.contains("fill(h, b, &self.fill_vals_f") && text.contains("_BFILL_D"),
+        "a value-tick reaction exists for the reactive outlet: {text}"
+    );
+}
+
+#[test]
+fn child_branch_outlet_fill_with_events_stays_denied() {
+    // Protocol boundary (ADR-0045 §3): the state-carrying props channel
+    // delivers VALUES — the callback still cannot attach parent-owned event
+    // records or capture parent refs (ADR-0024 §4). An event (or ref, or
+    // attribute/class/style bind) inside a branch-outlet fill keeps one
+    // precise denial; the boundary moves, it does not disappear.
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  const [on, setOn] = createSignal(true);
+  const [tag, setTag] = createSignal("x");
+  return (
+    <Panel flag={on()} header={<b onClick={() => setTag("y")}>hit</b>} />
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_event.tsx").expect("lower");
+    let err = lig_codegen::generate_module(&module)
+        .expect_err("event-carrying fill content for a branch outlet stays denied");
+    assert!(
+        err.to_string().contains(
+            "the branch-fill callback mounts parent statics and applies delivered values only"
+        ),
+        "the precise reason names the protocol boundary: {err}"
     );
 }
 
