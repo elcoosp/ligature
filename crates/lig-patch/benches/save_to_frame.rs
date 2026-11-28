@@ -182,6 +182,7 @@ impl lig_runtime::Host for NoopHost {
         _props: &[(u32, lig_runtime::PropVal<'_>)],
     ) {
     }
+    fn set_style_str(&mut self, _node: lig_runtime::NodeId, _css: &str) {}
     fn set_html(&mut self, _node: lig_runtime::NodeId, _h: &str) {}
     fn insert(&mut self, _p: lig_runtime::NodeId, _c: lig_runtime::NodeId, _i: u32) {}
     fn remove(&mut self, _p: lig_runtime::NodeId, _c: lig_runtime::NodeId) {}
