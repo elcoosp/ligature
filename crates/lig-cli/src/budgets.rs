@@ -330,6 +330,7 @@ fn samples_for(name: &str) -> usize {
         | "codegen_per_mount_nested_fill_ref"
         | "codegen_for_event_item_branch"
         | "codegen_for_event_nested"
+        | "codegen_for_event_cube"
         | "codegen_branch_fill_child" => 40,
         "runtime_instantiate"
         | "runtime_update_mask"
@@ -419,6 +420,15 @@ fn for_event_item_branch_source(root: &Path) -> String {
 /// committed fixture so the gate and the parity harness share one source.
 fn for_event_nested_source(root: &Path) -> String {
     let path = root.join("fixtures/conformance/for-event-nested/input.solid.tsx");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// The cube-list fixture (the M30 codegen bench's workload: the L3
+/// reconcile called from the inner replay, the L3 keyed plan on the inner
+/// item fragment's own list table, and the index-triple fire fns), read from
+/// the committed fixture so the gate and the parity harness share one source.
+fn for_event_cube_source(root: &Path) -> String {
+    let path = root.join("fixtures/conformance/for-event-cube/input.solid.tsx");
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
@@ -713,6 +723,14 @@ fn measure(name: &str, root: &Path) -> f64 {
                 black_box(u);
             })
         }
+        "codegen_for_event_cube" => {
+            let src = for_event_cube_source(root);
+            let m = lig_parse_solid::lower_module(&src, "for-event-cube.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
         "codegen_branch_fill_child" => {
             let src = branch_fill_child_source(root);
             let m = lig_parse_solid::lower_module(&src, "branch-fill-child.tsx").expect("lower");
@@ -871,6 +889,7 @@ const REGISTRY: &[&str] = &[
     "codegen_per_mount_nested_fill_ref",
     "codegen_for_event_item_branch",
     "codegen_for_event_nested",
+    "codegen_for_event_cube",
     "codegen_branch_fill_child",
     "session_compile_counter",
     "session_observe",
@@ -1072,8 +1091,9 @@ mod tests {
         // walk adds codegen_per_mount_nested_fill_ref, branch-in-item
         // events add codegen_for_event_item_branch, nested-list events add
         // codegen_for_event_nested, the branch-mount fill coordination adds
-        // codegen_branch_fill_child), all named, no dupes.
-        assert_eq!(REGISTRY.len(), 34);
+        // codegen_branch_fill_child, the cube-list zone lifts with
+        // codegen_for_event_cube), all named, no dupes.
+        assert_eq!(REGISTRY.len(), 35);
         let mut sorted: Vec<_> = REGISTRY.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
