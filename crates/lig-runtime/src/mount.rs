@@ -28,6 +28,7 @@
 use crate::fragment::Fragment;
 use crate::host::Host;
 use crate::schedule::{CycleError, Reactions, flush_checked};
+use alloc::boxed::Box;
 
 /// The component-unit seam: the one trait a consumer implements to make a
 /// generated unit (or a hand-written unit of the same shape) drivable
@@ -56,6 +57,20 @@ pub trait ComponentUnit: Reactions {
     /// walks (the generated state's `frag` field).
     fn fragment(&mut self) -> &mut Fragment;
 }
+
+/// The branch-mount fill callback (M29, the ADR-0024 §4 coordination): the
+/// parent-authored mount a use site registers on a child instance for one
+/// branch-internal outlet, which the child's branch-mount arm invokes with
+/// the freshly mounted branch fragment.
+///
+/// The callback is deliberately state-free — `&mut dyn Host` plus the
+/// branch [`Fragment`] are its whole world. Parent-authored binds, events
+/// and refs cannot ride it (they would need parent state, and "the child
+/// cannot evaluate parent-authored binds or reach parent instance state",
+/// ADR-0024 §4): the generated closure mounts static content with
+/// [`Fragment::mount_slot`] and nothing else, which is the contract the
+/// codegen validation enforces before registering one.
+pub type BranchFill = Box<dyn FnMut(&mut dyn Host, &mut Fragment)>;
 
 /// A mounted component: the state one `build` produced, behind the
 /// lifecycle front — mount once, drive through [`Mounted::update`] /
