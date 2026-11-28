@@ -90,3 +90,8 @@ match_same_arms = "allow"
 # so the addressing rides the params; the M28 nested-list shape is the
 # 6-param precedent).
 too_many_arguments = "allow"
+# The ADR-0046 attribute delivery spells the element-attr run arm's numeric
+# kind — `AttrVal::Num((expr) as f64)` — so a numeric state read crosses the
+# props channel as the host's own attr value kind; i64 state into f64 is the
+# existing attr contract, not a new widening.
+cast_precision_loss = "allow"
