@@ -252,6 +252,21 @@ fn bench_codegen_for_event_quad(c: &mut Criterion) {
     });
 }
 
+/// Lower the penta-list fixture once (M37: the per-item⁵ mount — the L5
+/// reconcile called from the quad replay, the L5 keyed plan on the quad
+/// item fragment's own list table, and the index-quint fire fns ride
+/// generate_module).
+fn bench_codegen_for_event_penta(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/for-event-penta/input.solid.tsx");
+    let module = lig_parse_solid::lower_module(src, "for-event-penta.tsx").expect("fixture lowers");
+    c.bench_function("codegen/for-event-penta", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("for-event-penta codegens");
+        });
+    });
+}
+
 /// Lower the reactive branch-fill fixture once (ADR-0045: the state-carrying
 /// protocol — the value-delivering prop-pass arm, the per-outlet mirrors,
 /// setter and value tick ride generate_module).
@@ -359,6 +374,7 @@ criterion_group!(
     bench_codegen_for_event_nested,
     bench_codegen_for_event_cube,
     bench_codegen_for_event_quad,
+    bench_codegen_for_event_penta,
     bench_codegen_branch_fill_child,
     bench_codegen_branch_fill_reactive,
     bench_codegen_branch_fill_attr,
