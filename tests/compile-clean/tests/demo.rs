@@ -3,9 +3,9 @@
 //! compile-clean fixture run end-to-end.
 
 use compile_clean::{
-    branch_fill_attr, branch_fill_child, branch_fill_class, branch_fill_reactive,
-    branch_fill_style, branch_fill_whole_style, component_use, counter, dynamic_style,
-    effect_multi, event_object, for_composed_content, for_event, for_event_composed,
+    branch_fill_attr, branch_fill_child, branch_fill_class, branch_fill_event,
+    branch_fill_reactive, branch_fill_style, branch_fill_whole_style, component_use, counter,
+    dynamic_style, effect_multi, event_object, for_composed_content, for_event, for_event_composed,
     for_event_cube, for_event_hepta, for_event_hexa, for_event_item_branch, for_event_nested,
     for_event_penta, for_event_quad, for_keyed, for_list, list_component, list_slot,
     per_mount_fill_ref, per_mount_nested_fill_ref, show_else, slots_branch_component,
@@ -3008,5 +3008,103 @@ fn hepta_list_events_mount_and_dispatch_per_item_hepta() {
     assert_eq!(
         app.picked, "again",
         "the fresh item's handler dispatches the live hepta"
+    );
+}
+
+/// The event lift for branch-fill content (ADR-0054), end to end: an event
+/// handler inside a branch-outlet fill compiles — the parent's callback
+/// mounts the fill AND attaches the parent-owned record through the record
+/// channel keyed per branch mount (`Fragment::attach_forward` on the mounted
+/// fill, idempotent per mount), dispatch resolves through
+/// `Fragment::forward` and rides the PARENT's fire fn (the handler mutates
+/// parent state through its own setter), the unfilled twin stays
+/// record-free on its fallback, and a child-driven branch cycle drops the
+/// record with the fill fragment and re-attaches it on the fresh mount.
+/// (The M39 report's carried gap, quoted: "Events and refs in branch-mount
+/// fills keep the precise denial — the callback cannot attach parent-owned
+/// records or capture parent refs (ADR-0024 §4); their protocol (a record
+/// channel keyed per branch mount) stays a real design, unstarted".)
+#[test]
+fn event_branch_fill_attaches_the_record_and_dispatches_through_the_parent() {
+    let mut h = MockHost::new();
+    let mut app = branch_fill_event::App::build(&mut h, branch_fill_event::AppProps::default());
+    assert_eq!(app.tag, "x", "initial signal value");
+    // The branch mounted at build (on = true); the callback mounted the
+    // fill and attached the record on the fill's own fragment.
+    let filled = app.panel.frag.branch(0).expect("branch mounted at build");
+    assert_eq!(
+        filled.slot_origin(0),
+        Some(SlotOrigin::Fill),
+        "the registered callback mounted the fill at branch mount"
+    );
+    let fill = filled.slot_fill(0).expect("the event fill mounted");
+    let node = fill.hole(0);
+    assert_eq!(
+        fill.forward(node, lig_runtime::EventKind::Click),
+        Some(lig_runtime::HandlerId(2)),
+        "the record channel resolves the parent-owned handler id"
+    );
+    // The unfilled twin keeps its fallback — and no record (byte-for-behavior
+    // M29/M31-M35).
+    let bare = app.panel_2.frag.branch(0).expect("twin branch mounted");
+    assert_eq!(
+        bare.slot_origin(0),
+        Some(SlotOrigin::Fallback),
+        "the unfilled outlet keeps its fallback"
+    );
+    assert_eq!(
+        bare.slot_fallback(0).expect("fallback mounted").forward(
+            bare.slot_fallback(0).expect("fallback mounted").hole(0),
+            lig_runtime::EventKind::Click
+        ),
+        None,
+        "the fallback carries no forwarded record"
+    );
+    // Dispatch resolves through the record channel and rides the PARENT's
+    // fire fn: the parent's effect arm runs the parent's setter, and the
+    // fill's node itself never marks the child's schedule.
+    let fill_mut = app
+        .panel
+        .frag
+        .branch_mut(0)
+        .expect("branch mounted")
+        .slot_fill_mut(0)
+        .expect("the event fill mounted");
+    assert!(
+        !fill_mut.dispatch(node, lig_runtime::EventKind::Click),
+        "the forwarded record never marks the fill's own schedule"
+    );
+    app.fire_2(&mut h, &EvData::new())
+        .expect("the dispatch converges");
+    assert_eq!(
+        app.tag, "y",
+        "the parent's handler dispatched through the forward"
+    );
+    // Child-driven branch cycle: the unmount tears the fill down (the
+    // record dies with the fill fragment), the remount re-attaches through
+    // the callback — the fresh record dispatches again.
+    app.panel.set_on(false);
+    lig_runtime::flush(&mut app.panel, &mut h);
+    assert!(!app.panel.frag.branch_is(0), "the branch unmounted");
+    app.panel.set_on(true);
+    lig_runtime::flush(&mut app.panel, &mut h);
+    let remounted = app.panel.frag.branch(0).expect("branch remounted");
+    assert_eq!(
+        remounted.slot_origin(0),
+        Some(SlotOrigin::Fill),
+        "the callback re-mounts the fill on the fresh branch"
+    );
+    let fill = remounted.slot_fill(0).expect("the event fill remounted");
+    let node = fill.hole(0);
+    assert_eq!(
+        fill.forward(node, lig_runtime::EventKind::Click),
+        Some(lig_runtime::HandlerId(2)),
+        "the record re-attached on the fresh mount"
+    );
+    app.fire_2(&mut h, &EvData::new())
+        .expect("the dispatch converges");
+    assert_eq!(
+        app.tag, "y",
+        "the fresh record dispatches through the parent after the cycle"
     );
 }
