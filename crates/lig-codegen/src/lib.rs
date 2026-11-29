@@ -290,7 +290,9 @@ fn generate_component_pieces(
     // ADR-0045: the delivered bind expressions' state reads join each use
     // site's Component reaction reader masks — the delivery must re-run when
     // the parent state its values evaluate changes (the setters mark the
-    // readers; the delivery rides the same bit).
+    // readers; the delivery rides the same bit). The event lift (ADR-0054)
+    // keeps its reactions out of the join: a handler's reads do not drive
+    // value delivery — the handler dispatches through its own fire fn.
     for use_site in &component_uses {
         let Some(child_root) = module.component_root(ComponentId::new(use_site.comp_idx as u32))
         else {
@@ -308,7 +310,7 @@ fn generate_component_pieces(
             if !outlets.iter().any(|o| o.name == s.name) {
                 continue;
             }
-            if subtree_is_static(module, fb) || !subtree_binds_only(module, fb) {
+            if subtree_is_static(module, fb) || !subtree_fill_admits(module, fb) {
                 continue;
             }
             let Some(rx_id) = module.reactions.iter().position(|r| {
@@ -322,7 +324,9 @@ fn generate_component_pieces(
             for field in module
                 .reactions
                 .iter()
-                .filter(|r| frag_ids.contains(&r.owner))
+                .filter(|r| {
+                    frag_ids.contains(&r.owner) && !matches!(r.kind, ReactionKind::Effect { .. })
+                })
                 .flat_map(|r| r.reads.iter().copied())
             {
                 *schedule.field_readers.entry(field).or_insert(0) |= 1u64 << rx_id;
@@ -401,16 +405,57 @@ fn generate_component_pieces(
         })
         .flatten()
         .collect();
+    // ADR-0054 (the event lift): the event dynamics of branch-fill fragments
+    // reference their parent-owned Effect reactions — those ARE the fill's
+    // dispatched handlers and join the parent's run dispatch (run arms + fire
+    // fns), while every other branch-fill reaction stays armless (the M15
+    // armless precedent: scheduled, never dispatched — the delivered values
+    // and the record channel replace it).
+    let branch_fill_event_rxs: Vec<usize> = component_uses
+        .iter()
+        .filter_map(|u| {
+            let child_root = module.component_root(ComponentId::new(u.comp_idx as u32))?;
+            let consumed = collect_reachable_outlet_names(module, child_root);
+            let outlets = collect_branch_outlets(module, child_root);
+            let mut ids = Vec::new();
+            for s in &u.ir.slots {
+                let Some(fb) = s.fallback else {
+                    continue;
+                };
+                if consumed.contains(&s.name) {
+                    continue;
+                }
+                if !outlets.iter().any(|o| o.name == s.name) {
+                    continue;
+                }
+                if subtree_is_static(module, fb) || !subtree_fill_admits(module, fb) {
+                    continue;
+                }
+                let mut frag_ids = Vec::new();
+                collect_subtree_ids(module, fb, &mut frag_ids);
+                ids.extend(frag_ids);
+            }
+            Some(ids)
+        })
+        .flatten()
+        .filter_map(|fid| module.fragments.get(fid.get() as usize))
+        .flat_map(|f| f.dynamics.iter())
+        .filter_map(|d| match (&d.kind, d.reaction) {
+            (DynamicKind::Event { .. }, Some(rx)) => Some(rx.get() as usize),
+            _ => None,
+        })
+        .collect();
     let rxs: Vec<RxInfo<'_>> = module
         .reactions
         .iter()
         .enumerate()
-        .filter(|(_, r)| {
+        .filter(|(id, r)| {
             fragment_in_tree(&frags, r.owner)
                 && !for_bodies.contains(&r.owner)
                 && !for_body_slot_fallbacks.contains(&r.owner)
                 && !for_body_item_legs.contains(&r.owner)
-                && !branch_fill_frag_ids.contains(&r.owner.get())
+                && (!branch_fill_frag_ids.contains(&r.owner.get())
+                    || branch_fill_event_rxs.contains(id))
         })
         .map(|(id, r)| RxInfo {
             id,
@@ -2260,6 +2305,14 @@ fn generate_component_pieces(
                 if for_body_leg_ids.contains(&f.id.get()) {
                     continue;
                 }
+                // ADR-0054: branch-fill event records attach through the
+                // record channel keyed per branch mount — the callback's
+                // attach section (`Fragment::attach_forward` on the mounted
+                // fill, idempotent per mount) — never the build walk (the
+                // fill mounts inside the child's branch, at mount time).
+                if branch_fill_frag_ids.contains(&f.id.get()) {
+                    continue;
+                }
                 let ev = syn::Ident::new(&format!("{event:?}"), Span::call_site());
                 let h = rx_id.get();
                 let ctx = ctx_of(module, &frags, &ctx_map, f.id);
@@ -3203,17 +3256,21 @@ fn subtree_is_static(module: &ViewModule, frag_id: FragmentId) -> bool {
 /// Whether a fragment subtree's only dynamics are binds the delivered-value
 /// channel carries (ADR-0045, the reactive branch-fill admission; grown by
 /// the attribute lift, ADR-0046, the class lift, ADR-0047, the style lift,
-/// ADR-0048, and the whole-style protocol, ADR-0049): text binds, dynamic
-/// attributes, dynamic classes, dynamic style properties and whole-object
-/// style binds — all are "parent evaluates, the value crosses as data"
-/// shapes the callback applies from a delivered [`FillVal`]. A style prop's
-/// value is a string (§8.1 longhand values), so it rides the existing `Str`
-/// kind with the walk-derived prop id; a whole style's value IS the style
-/// text (§8.1), so it rides the same `Str` kind — one static position, the
-/// walk-derived hole carries the semantics. Events, refs and html (anything
-/// the callback cannot apply from a delivered value) keep the fail-closed
-/// denial.
-fn subtree_binds_only(module: &ViewModule, frag_id: FragmentId) -> bool {
+/// ADR-0048, the whole-style protocol, ADR-0049, and the event lift,
+/// ADR-0054): text binds, dynamic attributes, dynamic classes, dynamic style
+/// properties, whole-object style binds and event handlers — all are
+/// "parent owns it, the child applies it from delivered data" shapes the
+/// callback applies from a delivered [`FillVal`] or attaches through the
+/// record channel (`Fragment::attach_forward` on the mounted fill, the
+/// parent's `HandlerId` riding as compile-time data). A style prop's value is
+/// a string (§8.1 longhand values), so it rides the existing `Str` kind with
+/// the walk-derived prop id; a whole style's value IS the style text (§8.1),
+/// so it rides the same `Str` kind — one static position, the walk-derived
+/// hole carries the semantics; an event's record is static per fill (the
+/// parent's reaction id is a compile-time constant), so it rides the
+/// callback's attach section. Refs and html (anything the callback cannot
+/// apply or attach from delivered data) keep the fail-closed denial.
+fn subtree_fill_admits(module: &ViewModule, frag_id: FragmentId) -> bool {
     let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
         return false;
     };
@@ -3225,8 +3282,12 @@ fn subtree_binds_only(module: &ViewModule, frag_id: FragmentId) -> bool {
                 | DynamicKind::Class
                 | DynamicKind::StyleProp { .. }
                 | DynamicKind::Style
+                | DynamicKind::Event { .. }
         )
-    }) && frag.children.iter().all(|&c| subtree_binds_only(module, c))
+    }) && frag
+        .children
+        .iter()
+        .all(|&c| subtree_fill_admits(module, c))
 }
 
 /// The generated value-mirror field for one branch-internal outlet
@@ -3404,7 +3465,7 @@ fn branch_fill_wires(
             continue;
         }
         if let Some(o) = outlets.iter().find(|o| o.name == s.name)
-            && (subtree_is_static(module, fb) || subtree_binds_only(module, fb))
+            && (subtree_is_static(module, fb) || subtree_fill_admits(module, fb))
         {
             wires.push((o.clone(), fb));
         }
@@ -3572,6 +3633,33 @@ fn child_props_arg(
                 },
             }
         });
+        // ADR-0054: the callback additionally ATTACHES the fill's event
+        // records through the record channel keyed per branch mount — the
+        // parent-owned reaction ids ride as compile-time constants (the
+        // closure's module-static budget), the mounted fill's own fragment
+        // holds the records (`Fragment::attach_forward`, idempotent per
+        // mount: the value tick re-runs the callback without a remount and
+        // must not duplicate the host commit), and dispatch resolves through
+        // `Fragment::forward` to the parent's fire fn.
+        let attaches = content_frag.dynamics.iter().enumerate().filter_map(|(edi, ed)| {
+            let DynamicKind::Event { event, delegate } = &ed.kind else {
+                return None;
+            };
+            let rx_id = ed.reaction?;
+            let ev = syn::Ident::new(&format!("{event:?}"), Span::call_site());
+            let h = rx_id.get();
+            Some(quote! {
+                if let ::core::option::Option::Some(f) = b.slot_fill_mut(#odi) {
+                    f.attach_forward(
+                        h,
+                        #edi,
+                        ::lig_runtime::EventKind::#ev,
+                        ::lig_runtime::HandlerId(#h),
+                        #delegate,
+                    );
+                }
+            })
+        });
         if binds.is_empty() {
             quote! {
                 #fillfield: ::core::option::Option::Some(
@@ -3580,6 +3668,7 @@ fn child_props_arg(
                          b: &mut ::lig_runtime::Fragment,
                          _vals: &[::lig_runtime::FillVal]| {
                             b.mount_slot(h, #odi, ::lig_runtime::SlotOrigin::Fill, #tpl, #holes, #branches);
+                            #(#attaches)*
                         },
                     ) as ::lig_runtime::BranchFill,
                 )
@@ -3593,6 +3682,7 @@ fn child_props_arg(
                          vals: &[::lig_runtime::FillVal]| {
                             b.mount_slot(h, #odi, ::lig_runtime::SlotOrigin::Fill, #tpl, #holes, #branches);
                             #(#applies)*
+                            #(#attaches)*
                         },
                     ) as ::lig_runtime::BranchFill,
                 )
@@ -3751,10 +3841,14 @@ fn build_content_ctx(
     // as a [`BranchFill`](lig_runtime::BranchFill) callback the child's
     // mounting arm invokes. ADR-0045 (the state-carrying protocol): the
     // callback additionally applies DELIVERED VALUES — a static fill mounts
-    // directly, a text-bind-only fill rides the values channel (the parent
+    // directly, a bind-only fill rides the values channel (the parent
     // evaluates its binds and delivers through the child's per-outlet
-    // mirrors); anything else keeps one precise denial — the boundary moves,
-    // it does not disappear.
+    // mirrors). ADR-0054 (the event lift): the callback additionally ATTACHES
+    // parent-owned event records through the record channel keyed per branch
+    // mount (`Fragment::attach_forward` on the mounted fill, the parent's
+    // `HandlerId` as compile-time data; dispatch resolves through
+    // `Fragment::forward` to the parent's fire fn). Anything else keeps one
+    // precise denial — the boundary moves, it does not disappear.
     for use_site in uses {
         let outlets = module
             .component_root(ComponentId::new(use_site.comp_idx as u32))
@@ -3765,17 +3859,19 @@ fn build_content_ctx(
                 && !matched.contains(&fb.get())
             {
                 match outlets.iter().find(|o| o.name == s.name) {
-                    Some(_) if subtree_is_static(module, fb) || subtree_binds_only(module, fb) => {
+                    Some(_) if subtree_is_static(module, fb) || subtree_fill_admits(module, fb) => {
                         matched.insert(fb.get());
                     }
                     Some(_) => {
                         return Err(CodegenError::Unsupported(
                             "fill content for a child-side branch outlet carries reactions \
                              the protocol does not carry; the branch-fill callback mounts \
-                             parent statics and applies delivered values only — parent-authored \
-                             events and html keep the fail-closed denial (the coordination \
-                             carries no parent state; the delivered binds are statics, text, \
-                             attribute, class, style-prop and whole-style — ADR-0049)",
+                             parent statics, applies delivered values and attaches \
+                             parent-owned event records only — parent-authored html and \
+                             refs keep the fail-closed denial (the coordination carries no \
+                             parent state; the delivered binds are statics, text, attribute, \
+                             class, style-prop and whole-style — ADR-0049; the record \
+                             channel carries events — ADR-0054)",
                         ));
                     }
                     None => {
