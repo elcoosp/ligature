@@ -15,7 +15,7 @@
     <a href="docs/adr/0012-msrv-and-dependency-pins.md"><img src="https://img.shields.io/badge/MSRV-1.97%2B-informational?style=flat-square" alt="MSRV 1.97+"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-informational?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
     <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.4.0-blue?style=flat-square" alt="Version 1.4.0"/></a>
-    <a href="fixtures/README.md"><img src="https://img.shields.io/badge/conformance-50%20fixtures%20%C3%97%202%20legs-informational?style=flat-square" alt="50 conformance fixtures, both frontend legs"/></a>
+    <a href="fixtures/README.md"><img src="https://img.shields.io/badge/conformance-51%20fixtures%20%C3%97%202%20legs-informational?style=flat-square" alt="51 conformance fixtures, both frontend legs"/></a>
   </p>
 </div>
 
@@ -29,7 +29,7 @@
 
 |                                    |                                                                                                                                                                                                      |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 🧬 **Two frontends, one contract** | The same component in Solid TSX and Vue SFC lowers to byte-identical View IR — 50 fixtures × 2 legs, byte-compared against the committed contract on every push.                                     |
+| 🧬 **Two frontends, one contract** | The same component in Solid TSX and Vue SFC lowers to byte-identical View IR — 51 fixtures × 2 legs, byte-compared against the committed contract on every push.                                     |
 | 🚧 **Fail-closed admission**       | Every construct lands in exactly one Deny/Lint/Allow tier — 11 rules, each backed by an allow fixture _and_ a deny/lint fixture, synced 1:1 by CI. A Deny means zero output downstream.              |
 | 📦 **Byte-reproducible codegen**   | `quote!` → `syn::File` → `prettyplease`; the committed counter unit (7,666 B, digest `0x85d06a5c087b3589`) is byte-diffed against fresh generation, and a syn visitor enforces a readability budget. |
 | 🔩 **no_std runtime**              | `#![no_std]` + alloc, `forbid(unsafe_code)`, `Copy` node handles, LIS-stable keyed diffs, a const-scheduled flush — proven on bare-metal targets in CI.                                              |
@@ -41,7 +41,7 @@
 
 | Gate            | What it proves                                                                          | Command               |
 | --------------- | --------------------------------------------------------------------------------------- | --------------------- |
-| Frontend parity | Both legs of all 50 fixtures byte-match the committed IR; a fixture missing a leg fails | `lig fixtures verify` |
+| Frontend parity | Both legs of all 51 fixtures byte-match the committed IR; a fixture missing a leg fails | `lig fixtures verify` |
 | Reproducibility | Committed codegen byte-diffed against a fresh generation + the readability budget       | `lig reproducibility` |
 | Budgets         | Every bench workload under its pinned ceiling (`docs/benchmarks/budgets.toml`)          | `lig budgets`         |
 | no_std          | Bare-metal builds: `thumbv7em-none-eabihf`, `aarch64-unknown-none-softfloat`            | `lig no-std`          |
@@ -185,10 +185,11 @@ every mount — each row is fixture-pinned on **both** frontend legs:
 | **Quad-list events**         | A keyed `For` on the DOUBLY-NESTED list body mounts per CUBE item on the div's own list table: the L4 binds re-apply per replay pass with all four items substituted, the L4 handlers attach per fresh inner-inner-inner item, dispatch rides index-quad fire fns | M36   |
 | **Penta-list events**        | A keyed `For` on the QUADRUPLY-NESTED list body mounts per QUAD item on the p's own list table: the L5 binds re-apply per replay pass with all five items substituted, the L5 handlers attach per fresh inner-inner-inner-inner item, dispatch rides index-quint fire fns | M37   |
 | **Hexa-list events**         | A keyed `For` on the QUINTUPLY-NESTED list body mounts per PENTA item on the section's own list table: the L6 binds re-apply per replay pass with all six items substituted, the L6 handlers attach per fresh inner-inner-inner-inner-inner item, dispatch rides index-hexa fire fns | M38   |
+| **Hepta-list events**        | A keyed `For` on the SEXTUPLY-NESTED list body mounts per HEXA item on the span's own list table: the L7 binds re-apply per replay pass with all seven items substituted, the L7 handlers attach per fresh inner-inner-inner-inner-inner-inner item, dispatch rides index-hepta fire fns | M39   |
 
 Every component use's root attaches at its use hole exactly once per mount, in every ownership
 shape. **The boundary stays honest**: handlers deeper than the per-item surface — the legs' own
-subtrees, the nested bodies' own branches, sextuply-nested lists — still deny with the precise
+subtrees, the nested bodies' own branches, septuply-nested lists — still deny with the precise
 code.
 
 ## The no_std runtime
@@ -270,6 +271,7 @@ conformance units built on the mock host, no `dist/` touched:
 | `for_event_quad`                                     | M36: quad-list legs mounting per cube item and dispatching per quad                           |
 | `for_event_penta`                                    | M37: penta-list legs mounting per quad item and dispatching per quint                         |
 | `for_event_hexa`                                     | M38: hexa-list legs mounting per penta item and dispatching per hexa                          |
+| `for_event_hepta`                                    | M39: hepta-list legs mounting per hexa item and dispatching per hepta                         |
 | `branch_fill_child`                                  | M29: a fill for a child's branch-internal outlet mounting per branch through the callback     |
 | `branch_fill_reactive`                               | M31: a text bind in the fill delivered through the values channel, re-applied per mount and delivery |
 | `branch_fill_attr`                                   | M32: an attribute bind in the fill delivered as `FillVal::Num` and written under its key      |
@@ -328,7 +330,7 @@ cargo run -p lig-sourcemap --example resolve_position  # generated positions res
 The compiled subset is **deliberately small**: constructs outside the contract — events in the
 branch legs' subtrees, callback calls, raw DOM access — deny with a precise
 code rather than mis-compile (events on the list body, its direct branch legs, and nested list
-bodies admit: M15 through M38).
+bodies admit: M15 through M39).
 
 | Milestone | Delivered                                                    | Report                       |
 | --------- | ------------------------------------------------------------ | ---------------------------- |
@@ -359,13 +361,14 @@ bodies admit: M15 through M38).
 | M36       | Per-item⁴ lists (the quadruply-nested zone lifts)            | [report](docs/m36/REPORT.md) |
 | M37       | Per-item⁵ lists (the quintuply-nested zone lifts)            | [report](docs/m37/REPORT.md) |
 | M38       | Per-item⁶ lists (the sextuply-nested zone lifts)             | [report](docs/m38/REPORT.md) |
+| M39       | Per-item⁷ lists (the septuply-nested zone lifts)             | [report](docs/m39/REPORT.md) |
 
 M0–M11 (the frontends, IR, admission, codegen, runtime, slots and branch assembly) are covered
 by the reports below and the [composition table](#what-composes).
 
 ## Learn more
 
-- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m38/`: what each milestone delivered and measured
+- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m39/`: what each milestone delivered and measured
 - [docs/appendix-a.md](docs/appendix-a.md) — the annotated generated unit every gate pins
 - [Admission rules](docs/admission/rules.md) — the Deny/Lint/Allow table · the [15-doc diagnostic catalog](docs/errors/)
 - [fixtures/README.md](fixtures/README.md) — the conformance contract both frontends must satisfy
@@ -412,6 +415,7 @@ by the reports below and the [composition table](#what-composes).
 | 0050 | Per-item⁴ lists (the quadruply-nested zone)  |
 | 0051 | Per-item⁵ lists (the quintuply-nested zone)  |
 | 0052 | Per-item⁶ lists (the sextuply-nested zone)   |
+| 0053 | Per-item⁷ lists (the septuply-nested zone)   |
 
 **Consumer & sessions**
 
