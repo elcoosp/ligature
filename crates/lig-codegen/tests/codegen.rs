@@ -1012,12 +1012,19 @@ export function Panel({ flag }) {
 }
 
 #[test]
-fn child_branch_outlet_fill_with_events_stays_denied() {
-    // Protocol boundary (ADR-0045 §3): the state-carrying props channel
-    // delivers VALUES — the callback still cannot attach parent-owned event
-    // records or capture parent refs (ADR-0024 §4). An event (or ref, or
-    // attribute/class/style bind) inside a branch-outlet fill keeps one
-    // precise denial; the boundary moves, it does not disappear.
+fn child_branch_outlet_fill_with_event_compiles_through_the_record_channel() {
+    // The event lift (ADR-0054 — the M39 report's carried gap, quoted: "Events
+    // and refs in branch-mount fills keep the precise denial — the callback
+    // cannot attach parent-owned records or capture parent refs (ADR-0024 §4);
+    // their protocol (a record channel keyed per branch mount) stays a real
+    // design, unstarted (carried, unchanged)"). The plan's acceptance, pinned:
+    // an event handler inside a branch-outlet fill COMPILES — the parent
+    // registers the branch-fill callback whose body attaches the parent-owned
+    // record through the record channel keyed per branch mount
+    // (`Fragment::attach_forward` on the mounted fill's own fragment, the
+    // parent's HandlerId riding as compile-time data); the parent's effect
+    // run arm and dispatch glue exist, so a dispatch resolved through
+    // `Fragment::forward` rides the parent's fire fn.
     let src = r#"import { Show } from "solid-js";
 export function App() {
   const [on, setOn] = createSignal(true);
@@ -1036,11 +1043,60 @@ export function Panel({ flag }) {
 }
 "#;
     let module = lig_parse_solid::lower_module(src, "branchfill_event.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    assert!(
+        text.contains("as ::lig_runtime::BranchFill"),
+        "the parent registers the branch-fill callback: {text}"
+    );
+    assert!(
+        text.contains("attach_forward"),
+        "the callback attaches the parent-owned record through the record channel: {text}"
+    );
+    assert!(
+        text.contains("::lig_runtime::EventKind::Click")
+            && text.contains("::lig_runtime::HandlerId("),
+        "the record carries the event kind and the parent's handler id: {text}"
+    );
+    assert!(
+        text.contains("_FX =>"),
+        "the parent's effect run arm exists for the fill's handler: {text}"
+    );
+    assert!(
+        text.contains("pub fn fire_"),
+        "the parent's dispatch glue exists (the forward resolves to it): {text}"
+    );
+}
+
+#[test]
+fn child_branch_outlet_fill_with_ref_stays_denied() {
+    // The moved boundary (ADR-0054): the record channel carries event
+    // records — the callback still cannot capture parent refs (ADR-0024 §4),
+    // so a ref inside a branch-outlet fill keeps one precise denial; the
+    // boundary moves, it does not disappear.
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  let box;
+  const [on, setOn] = createSignal(true);
+  return (
+    <Panel flag={on()} header={<b ref={box}>hit</b>} />
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_ref.tsx").expect("lower");
     let err = lig_codegen::generate_module(&module)
-        .expect_err("event-carrying fill content for a branch outlet stays denied");
+        .expect_err("ref-carrying fill content for a branch outlet stays denied");
     assert!(
         err.to_string().contains(
-            "the branch-fill callback mounts parent statics and applies delivered values only"
+            "the branch-fill callback mounts parent statics, applies delivered values \
+             and attaches parent-owned event records only"
         ),
         "the precise reason names the protocol boundary: {err}"
     );
