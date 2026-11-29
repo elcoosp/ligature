@@ -7914,9 +7914,10 @@ fn emit_item_quad_list_arm(
 /// Fail-closed on every shape the arm cannot address: state-reading L5
 /// sources/binds/keys (the state→per-item fan-out is the M14 boundary), L5
 /// sources other than the quad item binding (the backend lattice types
-/// the item-bound list only), a list on the L5 body (per-item⁶ keeps the
-/// fail-closed discipline), structural dynamics inside the L5 body, and any
-/// deeper fragment below it (the boundary moves, it does not disappear).
+/// the item-bound list only), structural dynamics inside the L5 body, and
+/// any deeper fragment below it (the boundary moves, it does not disappear;
+/// since M38 the L5 body's OWN nested list admits — the hexa arm, one arm
+/// per level).
 fn emit_item_penta_list_arm(
     module: &ViewModule,
     frags: &[FragInfo],
@@ -7979,9 +7980,9 @@ fn emit_item_penta_list_arm(
         ));
     };
     let penta_body = &module.fragments[penta_for.body.get() as usize];
-    // M37: the L5 body's own nested list bodies would be the per-item⁶
-    // shape (denied precisely in the dynamics loop below); any OTHER
-    // fragment below the L5 body keeps the structural denial — the
+    // M38: the L6 list mounts per inner-inner-inner-inner item inside the
+    // penta replay (the hexa arm — emitted in the dynamics loop below); any
+    // OTHER fragment below the L5 body keeps the structural denial — the
     // boundary moves, it does not disappear.
     let penta_sublists: Vec<FragmentId> = penta_body
         .dynamics
@@ -8003,10 +8004,17 @@ fn emit_item_penta_list_arm(
         ));
     }
     // Validate + compile the L5 body's OWN surface: scalar binds and events
-    // admit; ANYTHING structural keeps the fail-closed discipline — a list
-    // on the L5 body is the per-item⁶ boundary, the rest is the M28
-    // structural backstop.
+    // admit; since M38 the body's OWN nested list admits (the hexa arm —
+    // the L6 list mounts per penta item inside the penta replay); anything
+    // structural keeps the fail-closed discipline — the penta surface is
+    // exactly the penta replay's reach.
     let mut binds: Vec<proc_macro2::TokenStream> = Vec::new();
+    // M38: the hexa reconcile's commit rides the PENTA apply — the replay
+    // loop's fan-out re-runs it per penta item per pass (the M30 commit
+    // discipline, three lists deeper).
+    let mut hexa_commits: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut hexa_free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut hexa_fire_fns: Vec<proc_macro2::TokenStream> = Vec::new();
     for (pdi, pd) in penta_body.dynamics.iter().enumerate() {
         match &pd.kind {
             DynamicKind::Text
@@ -8028,11 +8036,27 @@ fn emit_item_penta_list_arm(
                 }
             }
             DynamicKind::Event { .. } => {}
-            DynamicKind::For(_) => {
-                return Err(CodegenError::Unsupported(
-                    "a list on the quintuply-nested body (per-item⁶) keeps the \
-                     fail-closed discipline — the boundary moves, it does not disappear",
-                ));
+            DynamicKind::For(hexa_for) => {
+                let (fns, fires) = emit_item_hexa_list_arm(
+                    module,
+                    frags,
+                    prefix,
+                    outer_for,
+                    inner_for,
+                    cube_for,
+                    quad_for,
+                    penta_for,
+                    hexa_for,
+                    outer_item_ty,
+                    inner_item_ty,
+                    cube_item_ty,
+                    quad_item_ty,
+                    &penta_item_ty,
+                    pdi,
+                    &mut hexa_commits,
+                )?;
+                hexa_free_fns.extend(fns);
+                hexa_fire_fns.extend(fires);
             }
             DynamicKind::If(_)
             | DynamicKind::Component(_)
@@ -8099,8 +8123,10 @@ fn emit_item_penta_list_arm(
                         quad_item: #quad_ty_lit, quad_index: i64,
                         item: #penta_ty_lit, index: i64) {
             #(#binds)*
+            #(#hexa_commits)*
         }
     });
+    free_fns.extend(hexa_free_fns);
     if let Some(key_id) = penta_for.key {
         let key_expr = module.exprs.get(key_id);
         let key_ty = match key_expr {
@@ -8347,6 +8373,513 @@ fn emit_item_penta_list_arm(
                 let quad_item = quad_item.clone();
                 let items: ::alloc::vec::Vec<#penta_ty_lit> =
                     ::core::clone::Clone::clone(&(#penta_src));
+                let Some(item) = items.get(index) else {
+                    return Ok(());
+                };
+                let index = index as i64;
+                #body;
+                ::lig_runtime::flush_checked(self, h)
+            }
+        });
+    }
+    fire_fns.extend(hexa_fire_fns);
+    Ok((free_fns, fire_fns))
+}
+
+/// The per-item hexa-list arm (M38, the sextuply-nested zone of the E118
+/// discipline): one For dynamic on the PENTA body, emitted INSIDE the penta
+/// replay — the M37 arm one level deeper. The L6 list mounts per
+/// inner-inner-inner-inner item — the hexa reconcile addresses the PENTA
+/// ITEM fragment's own list table (`ensure_list` resolves the L6 For's
+/// branch anchor on the penta body's numbering; each penta item is its own
+/// `Fragment`), so the per-item-hexa state is the fragment-per-item itself:
+/// one outer index, one inner index, one cube index, one quad index, one
+/// penta index, one inner-inner-inner-inner-inner index, no parallel store
+/// (the recursive teardown disposes the L6 table with the penta item). The
+/// L6 body's own scalar binds and events admit (the binds re-apply per
+/// replay pass through the hexa apply — the M37 bind discipline one level
+/// deeper; the L6 events attach ONCE per fresh
+/// inner-inner-inner-inner-inner item at the hexa insert arm, the M15
+/// attach discipline five levels deeper). The replay call site is ONE
+/// commit in the penta apply (`hexa_commits` — the caller folds it into
+/// `apply_item_f{penta_body}`), so the replay contexts (keyed, unkeyed,
+/// composed) cannot drift — the M27/M28/M30/M36/M37 single-mechanism
+/// discipline.
+///
+/// Returns the hexa free fns (the L6 reconcile/apply/key trio, module-level
+/// like the body's own apply fn) and the hexa fire fns (one per L6 event
+/// dynamic — index-HEXA-addressed dispatch: outer index, inner index, cube
+/// index, quad index, penta index, inner-inner-inner-inner-inner index).
+///
+/// # Errors
+/// Fail-closed on every shape the arm cannot address: state-reading L6
+/// sources/binds/keys (the state→per-item fan-out is the M14 boundary), L6
+/// sources other than the penta item binding (the backend lattice types
+/// the item-bound list only), a list on the L6 body (per-item⁷ keeps the
+/// fail-closed discipline), structural dynamics inside the L6 body, and any
+/// deeper fragment below it (the boundary moves, it does not disappear).
+fn emit_item_hexa_list_arm(
+    module: &ViewModule,
+    frags: &[FragInfo],
+    prefix: &str,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+    quad_for: &lig_ir::fragment::ForIr,
+    penta_for: &lig_ir::fragment::ForIr,
+    hexa_for: &lig_ir::fragment::ForIr,
+    outer_item_ty: &Ty,
+    inner_item_ty: &Ty,
+    cube_item_ty: &Ty,
+    quad_item_ty: &Ty,
+    penta_item_ty: &Ty,
+    di: usize,
+    hexa_commits: &mut Vec<proc_macro2::TokenStream>,
+) -> Result<(Vec<proc_macro2::TokenStream>, Vec<proc_macro2::TokenStream>), CodegenError> {
+    if expr_reads_state(module.exprs.get(hexa_for.source)) {
+        return Err(CodegenError::Unsupported(
+            "state-reading sextuply-nested-list sources need the state-to-per-item fan-out \
+             (the M14 per-item slot-bind boundary) — keep the source item-bound",
+        ));
+    }
+    if let Some(key_id) = hexa_for.key
+        && expr_reads_state(module.exprs.get(key_id))
+    {
+        return Err(CodegenError::Unsupported(
+            "state-reading sextuply-nested-list keys need the state-to-per-item fan-out \
+             (the M14 per-item slot-bind boundary) — keep the key item-bound",
+        ));
+    }
+    // The L6 item type: the source reads the penta item binding directly
+    // (`each={t}`), so its element type IS the penta item's element type.
+    let hexa_item_ty: Ty = match module.exprs.get(hexa_for.source) {
+        lig_ir::expr::Expr::Local(l) if *l == penta_for.item => match penta_item_ty {
+            Ty::List(inner) => (**inner).clone(),
+            _ => {
+                return Err(CodegenError::Unsupported(
+                    "the sextuply-nested list source must lower to a list — the penta \
+                     item's element type carries the L6 item type",
+                ));
+            }
+        },
+        _ => {
+            return Err(CodegenError::Unsupported(
+                "the sextuply-nested list source must read the penta item binding directly \
+                 (item-bound lists only — the backend lattice types the item's element \
+                 list; state-reading sources keep the M14 boundary)",
+            ));
+        }
+    };
+    let penta_body = &module.fragments[penta_for.body.get() as usize];
+    let Some(hexa_slot) = branch_slot_of_dynamic(penta_body, di as u32) else {
+        return Err(CodegenError::Unsupported(
+            "sextuply-nested dynamic carries no branch anchor slot",
+        ));
+    };
+    let Some(hexa_info) = frags.iter().find(|f| f.id == hexa_for.body) else {
+        return Err(CodegenError::Unsupported(
+            "sextuply-nested body missing from the component tree",
+        ));
+    };
+    let hexa_body = &module.fragments[hexa_for.body.get() as usize];
+    // M38: the L6 body's own nested list bodies would be the per-item⁷
+    // shape (denied precisely in the dynamics loop below); any OTHER
+    // fragment below the L6 body keeps the structural denial — the
+    // boundary moves, it does not disappear.
+    let hexa_sublists: Vec<FragmentId> = hexa_body
+        .dynamics
+        .iter()
+        .filter_map(|d| match &d.kind {
+            DynamicKind::For(f) => Some(f.body),
+            _ => None,
+        })
+        .collect();
+    if hexa_body
+        .children
+        .iter()
+        .any(|c| !hexa_sublists.contains(c))
+    {
+        return Err(CodegenError::Unsupported(
+            "structural content inside sextuply-nested list bodies is not admitted — \
+             per-item composition beyond the L6 body's own surface is the \
+             foundation follow-up",
+        ));
+    }
+    // Validate + compile the L6 body's OWN surface: scalar binds and events
+    // admit; ANYTHING structural keeps the fail-closed discipline — a list
+    // on the L6 body is the per-item⁷ boundary, the rest is the M28
+    // structural backstop.
+    let mut binds: Vec<proc_macro2::TokenStream> = Vec::new();
+    for (hdi, hd) in hexa_body.dynamics.iter().enumerate() {
+        match &hd.kind {
+            DynamicKind::Text
+            | DynamicKind::Class
+            | DynamicKind::Attr { .. }
+            | DynamicKind::StyleProp { .. }
+            | DynamicKind::Style => {
+                if expr_reads_state(module.exprs.get(hd.expr)) {
+                    return Err(CodegenError::Unsupported(
+                        "state-reading binds inside sextuply-nested list bodies need the \
+                         state-to-per-item fan-out (the M14 per-item slot-bind \
+                         boundary)",
+                    ));
+                }
+                if let Some(ts) = hexa_bind_commit(
+                    module, hd, hdi, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
+                )? {
+                    binds.push(ts);
+                }
+            }
+            DynamicKind::Event { .. } => {}
+            DynamicKind::For(_) => {
+                return Err(CodegenError::Unsupported(
+                    "a list on the sextuply-nested body (per-item⁷) keeps the \
+                     fail-closed discipline — the boundary moves, it does not disappear",
+                ));
+            }
+            DynamicKind::If(_)
+            | DynamicKind::Component(_)
+            | DynamicKind::Slot { .. }
+            | DynamicKind::Html
+            | DynamicKind::Ref
+            | DynamicKind::Children
+            | DynamicKind::PropPass { .. } => {
+                return Err(CodegenError::Unsupported(
+                    "structural dynamics inside sextuply-nested list bodies are not \
+                     admitted — per-item composition beyond the L6 body's own surface \
+                     keeps the fail-closed discipline",
+                ));
+            }
+        }
+    }
+    let hexa_tpl = tpl_ident(prefix, hexa_info.template_id);
+    let hexa_holes = hole_ident(prefix, hexa_info.id.get() as usize);
+    let hexa_branches = branch_ident(prefix, hexa_info.id.get() as usize);
+    let outer_ty_lit: syn::Type = syn::parse_str(&ty_name(outer_item_ty)).expect("valid item type");
+    let inner_ty_lit: syn::Type = syn::parse_str(&ty_name(inner_item_ty)).expect("valid item type");
+    let cube_ty_lit: syn::Type = syn::parse_str(&ty_name(cube_item_ty)).expect("valid item type");
+    let quad_ty_lit: syn::Type = syn::parse_str(&ty_name(quad_item_ty)).expect("valid item type");
+    let penta_ty_lit: syn::Type = syn::parse_str(&ty_name(penta_item_ty)).expect("valid item type");
+    let hexa_ty_lit: syn::Type = syn::parse_str(&ty_name(&hexa_item_ty)).expect("valid item type");
+    let apply_hexa = syn::Ident::new(
+        &format!("apply_item_f{}", hexa_for.body.get()),
+        Span::call_site(),
+    );
+    let reconcile_hexa = syn::Ident::new(
+        &format!("reconcile_item_f{}", hexa_for.body.get()),
+        Span::call_site(),
+    );
+    let key_hexa = syn::Ident::new(
+        &format!("key_of_f{}", hexa_for.body.get()),
+        Span::call_site(),
+    );
+    let hexa_src = gen_hexa_item_expr(
+        module,
+        hexa_for.source,
+        outer_for,
+        inner_for,
+        cube_for,
+        quad_for,
+        penta_for,
+        hexa_for,
+    )?;
+    let slot = hexa_slot;
+    // The per-item event attaches (M15, five levels deeper): one attach
+    // commit per event dynamic of the L6 body, emitted inside the hexa
+    // reconcile's INSERT arms so every fresh inner-inner-inner-inner-inner
+    // item's element gets its handler record exactly once.
+    let keyed_event_attaches = item_event_attaches(module, hexa_for, &quote!(f), &quote!(index));
+    let unkeyed_event_attaches = item_event_attaches(module, hexa_for, &quote!(f), &quote!(i));
+    // The hexa free fns: reconcile + apply (+ key when keyed). The reconcile
+    // addresses the PENTA ITEM fragment's list table (`f` — the penta
+    // replay's per-item fragment), the hexa apply re-applies the L6 binds
+    // per pass with ALL SIX items substituted.
+    let mut free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    free_fns.push(quote! {
+        fn #apply_hexa(g: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
+                        outer_item: #outer_ty_lit, outer_index: i64,
+                        inner_item: #inner_ty_lit, inner_index: i64,
+                        cube_item: #cube_ty_lit, cube_index: i64,
+                        quad_item: #quad_ty_lit, quad_index: i64,
+                        penta_item: #penta_ty_lit, penta_index: i64,
+                        item: #hexa_ty_lit, index: i64) {
+            #(#binds)*
+        }
+    });
+    if let Some(key_id) = hexa_for.key {
+        let key_expr = module.exprs.get(key_id);
+        let key_ty = match key_expr {
+            lig_ir::expr::Expr::Local(l) if *l == hexa_for.item => hexa_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if hexa_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == penta_for.item => penta_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if penta_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == quad_for.item => quad_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if quad_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == cube_for.item => cube_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if cube_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == inner_for.item => inner_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if inner_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == outer_for.item => outer_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if outer_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            _ => codegen_ty_of(module, key_expr),
+        };
+        let raw = gen_hexa_item_expr(
+            module, key_id, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
+        )?;
+        let norm = match &key_ty {
+            Ty::Str => quote!(::lig_runtime::key_hash(&(#raw))),
+            Ty::Int | Ty::Float | Ty::Bool => quote!((#raw) as u64),
+            _ => {
+                return Err(CodegenError::Unsupported(
+                    "sextuply-nested-list key must lower to a string or number",
+                ));
+            }
+        };
+        free_fns.push(quote! {
+            fn #key_hexa(outer_item: #outer_ty_lit, outer_index: i64,
+                          inner_item: #inner_ty_lit, inner_index: i64,
+                          cube_item: #cube_ty_lit, cube_index: i64,
+                          quad_item: #quad_ty_lit, quad_index: i64,
+                          penta_item: #penta_ty_lit, penta_index: i64,
+                          item: #hexa_ty_lit, index: i64) -> u64 {
+                #norm
+            }
+        });
+    }
+    if hexa_for.key.is_some() {
+        free_fns.push(quote! {
+            fn #reconcile_hexa(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
+                                outer_item: #outer_ty_lit, outer_index: i64,
+                                inner_item: #inner_ty_lit, inner_index: i64,
+                                cube_item: #cube_ty_lit, cube_index: i64,
+                                quad_item: #quad_ty_lit, quad_index: i64,
+                                penta_item: #penta_ty_lit, penta_index: i64) {
+                let slot: usize = #slot;
+                let items: ::alloc::vec::Vec<#hexa_ty_lit> =
+                    ::core::clone::Clone::clone(&(#hexa_src));
+                let old_len = f.list_len(slot);
+                let mut old_keys: ::alloc::vec::Vec<u64> =
+                    ::alloc::vec::Vec::with_capacity(old_len);
+                for i in 0..old_len {
+                    old_keys.push(f.list_key(slot, i).unwrap_or(u64::MAX));
+                }
+                let mut new_keys: ::alloc::vec::Vec<u64> =
+                    ::alloc::vec::Vec::with_capacity(items.len());
+                for (i, it) in items.iter().enumerate() {
+                    new_keys.push(#key_hexa(
+                        outer_item.clone(),
+                        outer_index,
+                        inner_item.clone(),
+                        inner_index,
+                        cube_item.clone(),
+                        cube_index,
+                        quad_item.clone(),
+                        quad_index,
+                        penta_item.clone(),
+                        penta_index,
+                        it.clone(),
+                        i as i64,
+                    ));
+                }
+                for step in ::lig_runtime::plan_keyed(&old_keys, &new_keys) {
+                    match step {
+                        ::lig_runtime::SeqOp::Remove { index } => {
+                            f.list_remove(h, slot, index);
+                        }
+                        ::lig_runtime::SeqOp::Move { from, to } => {
+                            f.list_move(h, slot, from, to);
+                        }
+                        ::lig_runtime::SeqOp::Insert { key, index } => {
+                            f.list_insert(
+                                h,
+                                slot,
+                                index,
+                                key,
+                                #hexa_tpl,
+                                #hexa_holes,
+                                #hexa_branches,
+                            );
+                            #keyed_event_attaches
+                        }
+                    }
+                }
+                for (i, it) in items.iter().enumerate() {
+                    if let Some(g) = f.list_item_mut(slot, i) {
+                        #apply_hexa(
+                            g,
+                            h,
+                            outer_item.clone(),
+                            outer_index,
+                            inner_item.clone(),
+                            inner_index,
+                            cube_item.clone(),
+                            cube_index,
+                            quad_item.clone(),
+                            quad_index,
+                            penta_item.clone(),
+                            penta_index,
+                            it.clone(),
+                            i as i64,
+                        );
+                    }
+                }
+            }
+        });
+    } else {
+        free_fns.push(quote! {
+            fn #reconcile_hexa(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
+                                outer_item: #outer_ty_lit, outer_index: i64,
+                                inner_item: #inner_ty_lit, inner_index: i64,
+                                cube_item: #cube_ty_lit, cube_index: i64,
+                                quad_item: #quad_ty_lit, quad_index: i64,
+                                penta_item: #penta_ty_lit, penta_index: i64) {
+                let slot: usize = #slot;
+                let items: ::alloc::vec::Vec<#hexa_ty_lit> =
+                    ::core::clone::Clone::clone(&(#hexa_src));
+                let old = f.list_len(slot);
+                let common = old.min(items.len());
+                for i in common..items.len() {
+                    f.list_insert(
+                        h,
+                        slot,
+                        i,
+                        i as u64,
+                        #hexa_tpl,
+                        #hexa_holes,
+                        #hexa_branches,
+                    );
+                    #unkeyed_event_attaches
+                }
+                for i in (common..old).rev() {
+                    f.list_remove(h, slot, i);
+                }
+                for (i, it) in items.iter().enumerate() {
+                    if let Some(g) = f.list_item_mut(slot, i) {
+                        #apply_hexa(
+                            g,
+                            h,
+                            outer_item.clone(),
+                            outer_index,
+                            inner_item.clone(),
+                            inner_index,
+                            cube_item.clone(),
+                            cube_index,
+                            quad_item.clone(),
+                            quad_index,
+                            penta_item.clone(),
+                            penta_index,
+                            it.clone(),
+                            i as i64,
+                        );
+                    }
+                }
+            }
+        });
+    }
+    // The replay commit: the hexa reconcile rides the PENTA apply — the
+    // replay loop's fan-out re-runs it per penta item per pass (the M30
+    // commit discipline, three lists deeper).
+    hexa_commits.push(quote! {
+        #reconcile_hexa(g, h, outer_item.clone(), outer_index, inner_item.clone(), inner_index, cube_item.clone(), cube_index, quad_item.clone(), quad_index, item.clone(), index);
+    });
+    // The hexa fire fns: one per event dynamic of the L6 body. Each captures
+    // the payload, re-evaluates ALL SIX sources — the outer source through
+    // `self`, the inner source through the live outer item, the L3 source
+    // through the live inner item, the L4 source through the live cube item,
+    // the L5 source through the live quad item, the L6 source through the
+    // live penta item — substitutes every item/index into the handler body,
+    // and flushes through the checked front (a stale index hexa is a no-op;
+    // a non-converging schedule reports the typed `CycleError`).
+    let mut fire_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    let outer_src = gen_expr(module, outer_for.source)?;
+    let inner_fire_src = gen_nested_item_expr(module, inner_for.source, outer_for, inner_for)?;
+    let cube_fire_src =
+        gen_cube_item_expr(module, cube_for.source, outer_for, inner_for, cube_for)?;
+    let quad_fire_src = gen_quad_item_expr(
+        module,
+        quad_for.source,
+        outer_for,
+        inner_for,
+        cube_for,
+        quad_for,
+    )?;
+    let penta_fire_src = gen_penta_item_expr(
+        module,
+        penta_for.source,
+        outer_for,
+        inner_for,
+        cube_for,
+        quad_for,
+        penta_for,
+    )?;
+    for (hdi, hd) in hexa_body.dynamics.iter().enumerate() {
+        let DynamicKind::Event { .. } = &hd.kind else {
+            continue;
+        };
+        // A reactionless event never attaches (the insert-arm attaches skip
+        // it too), so it gets no fire fn — one fn per attached event, the
+        // M15 contract.
+        if hd.reaction.is_none() {
+            continue;
+        }
+        let body = gen_hexa_item_handler_expr(
+            module, hd.expr, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
+        )?;
+        let fire = syn::Ident::new(
+            &format!("fire_f{}_d{}", hexa_for.body.get(), hdi),
+            Span::call_site(),
+        );
+        fire_fns.push(quote! {
+            /// Per-item dispatch glue for a sextuply-nested-list event (M38,
+            /// per-item⁶): capture the event payload, re-evaluate ALL SIX
+            /// sources — the outer through `self`, the inner through the
+            /// live outer item, the L3 through the live inner item, the L4
+            /// through the live cube item, the L5 through the live quad
+            /// item, the L6 through the live penta item — substitute every
+            /// item/index into the handler body, and flush through the
+            /// checked front — the per-item-hexa analogue of the body fire
+            /// fns; a stale index hexa returns, and a non-converging
+            /// schedule reports the typed `CycleError` (LIG-E401) instead of
+            /// panicking inside the event.
+            pub fn #fire(&mut self, h: &mut dyn Host, outer_index: usize, inner_index: usize, cube_index: usize, quad_index: usize, penta_index: usize, index: usize, ev: &::lig_runtime::EvData) -> Result<(), ::lig_runtime::CycleError> {
+                self.ev = ev.clone();
+                let outer_items: ::alloc::vec::Vec<#outer_ty_lit> =
+                    ::core::clone::Clone::clone(&(#outer_src));
+                let Some(outer_item) = outer_items.get(outer_index) else {
+                    return Ok(());
+                };
+                let outer_index = outer_index as i64;
+                let outer_item = outer_item.clone();
+                let inner_items: ::alloc::vec::Vec<#inner_ty_lit> =
+                    ::core::clone::Clone::clone(&(#inner_fire_src));
+                let Some(inner_item) = inner_items.get(inner_index) else {
+                    return Ok(());
+                };
+                let inner_index = inner_index as i64;
+                let inner_item = inner_item.clone();
+                let cube_items: ::alloc::vec::Vec<#cube_ty_lit> =
+                    ::core::clone::Clone::clone(&(#cube_fire_src));
+                let Some(cube_item) = cube_items.get(cube_index) else {
+                    return Ok(());
+                };
+                let cube_index = cube_index as i64;
+                let cube_item = cube_item.clone();
+                let quad_items: ::alloc::vec::Vec<#quad_ty_lit> =
+                    ::core::clone::Clone::clone(&(#quad_fire_src));
+                let Some(quad_item) = quad_items.get(quad_index) else {
+                    return Ok(());
+                };
+                let quad_index = quad_index as i64;
+                let quad_item = quad_item.clone();
+                let penta_items: ::alloc::vec::Vec<#penta_ty_lit> =
+                    ::core::clone::Clone::clone(&(#penta_fire_src));
+                let Some(penta_item) = penta_items.get(penta_index) else {
+                    return Ok(());
+                };
+                let penta_index = penta_index as i64;
+                let penta_item = penta_item.clone();
+                let items: ::alloc::vec::Vec<#hexa_ty_lit> =
+                    ::core::clone::Clone::clone(&(#hexa_src));
                 let Some(item) = items.get(index) else {
                     return Ok(());
                 };
@@ -8617,6 +9150,100 @@ fn penta_bind_commit(
     })
 }
 
+/// One quintuply-nested-list bind commit for the per-item hexa-list arm
+/// (M38): the L6 body's scalar dynamics addressed on the
+/// INNER-INNER-INNER-INNER item's fragment (`g`), with all five item/index
+/// pairs substituted — the body's commit shapes, five borrow levels deeper.
+fn hexa_bind_commit(
+    module: &ViewModule,
+    d: &lig_ir::fragment::DynamicIr,
+    di: usize,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+    quad_for: &lig_ir::fragment::ForIr,
+    penta_for: &lig_ir::fragment::ForIr,
+    hexa_for: &lig_ir::fragment::ForIr,
+) -> Result<Option<proc_macro2::TokenStream>, CodegenError> {
+    let v = gen_hexa_item_expr(
+        module, d.expr, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
+    )?;
+    Ok(match &d.kind {
+        DynamicKind::Text => {
+            // The six item bindings are the apply fns' `String` params
+            // (deref coerces at `&str`); the index bindings are `i64` and
+            // must stringify; parent-state reads follow their declared type
+            // (and are denied upstream — the L6 surface is item-scoped).
+            let is_str = match module.exprs.get(d.expr) {
+                lig_ir::expr::Expr::Local(l)
+                    if *l == hexa_for.item
+                        || *l == penta_for.item
+                        || *l == quad_for.item
+                        || *l == cube_for.item
+                        || *l == inner_for.item
+                        || *l == outer_for.item =>
+                {
+                    true
+                }
+                lig_ir::expr::Expr::Local(l) if hexa_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if penta_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if quad_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if cube_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if inner_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if outer_for.index.is_some_and(|ix| ix == *l) => false,
+                other => matches!(
+                    codegen_ty_of(module, other),
+                    Ty::Str | Ty::List(_) | Ty::Bool
+                ),
+            };
+            if is_str {
+                Some(quote! { g.set_text(h, #di, &(#v)); })
+            } else {
+                Some(quote! {
+                    {
+                        let mut buf = [0u8; 20];
+                        g.set_text(h, #di, ::lig_runtime::format_i64(&mut buf, #v));
+                    }
+                })
+            }
+        }
+        DynamicKind::Class => Some(quote! { g.set_class(h, #di, Some(&(#v))); }),
+        DynamicKind::Attr { key } => {
+            let key_lit = syn::LitStr::new(module.strings.get(*key), Span::call_site());
+            let is_str = matches!(
+                codegen_ty_of(module, module.exprs.get(d.expr)),
+                Ty::Str | Ty::List(_) | Ty::Bool
+            );
+            if is_str {
+                Some(quote! {
+                    g.set_attr(h, #di, #key_lit, Some(::lig_runtime::AttrVal::Str(&(#v))));
+                })
+            } else {
+                Some(quote! {
+                    g.set_attr(
+                        h,
+                        #di,
+                        #key_lit,
+                        Some(::lig_runtime::AttrVal::Num((#v) as f64)),
+                    );
+                })
+            }
+        }
+        DynamicKind::StyleProp { prop } => {
+            let prop_id = prop.get();
+            Some(quote! {
+                g.set_style_dyn(h, #di, &[(#prop_id, ::lig_runtime::PropVal::Raw(&(#v)))]);
+            })
+        }
+        DynamicKind::Style => {
+            // ADR-0049: the whole-style bind re-applies per replay pass —
+            // the value IS the style text (§8.1), applied wholesale.
+            Some(quote! { g.set_style_str(h, #di, &(#v)); })
+        }
+        _ => None,
+    })
+}
+
 /// `gen_expr` with `item`/`index` locals resolved (item bodies see the item
 /// value and position; parent state reads take the replay's `s_<field>`
 /// params). M15: the substitution threads through EVERY nesting level (the
@@ -8637,11 +9264,13 @@ fn gen_item_expr(
             inner_scope: None,
             cube_scope: None,
             quad_scope: None,
+            penta_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
             clone_cube: false,
             clone_quad: false,
+            clone_penta: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -8665,11 +9294,13 @@ fn gen_item_handler_expr(
             inner_scope: None,
             cube_scope: None,
             quad_scope: None,
+            penta_scope: None,
             clone_item: true,
             clone_outer: false,
             clone_inner: false,
             clone_cube: false,
             clone_quad: false,
+            clone_penta: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -8695,11 +9326,13 @@ fn gen_nested_item_expr(
             inner_scope: None,
             cube_scope: None,
             quad_scope: None,
+            penta_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
             clone_cube: false,
             clone_quad: false,
+            clone_penta: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -8723,11 +9356,13 @@ fn gen_nested_item_handler_expr(
             inner_scope: None,
             cube_scope: None,
             quad_scope: None,
+            penta_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: false,
             clone_cube: false,
             clone_quad: false,
+            clone_penta: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -8756,11 +9391,13 @@ fn gen_cube_item_expr(
             inner_scope: Some((inner_for.item, inner_for.index)),
             cube_scope: None,
             quad_scope: None,
+            penta_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
             clone_cube: false,
             clone_quad: false,
+            clone_penta: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -8785,11 +9422,13 @@ fn gen_cube_item_handler_expr(
             inner_scope: Some((inner_for.item, inner_for.index)),
             cube_scope: None,
             quad_scope: None,
+            penta_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
             clone_cube: false,
             clone_quad: false,
+            clone_penta: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -8820,11 +9459,13 @@ fn gen_quad_item_expr(
             inner_scope: Some((inner_for.item, inner_for.index)),
             cube_scope: Some((cube_for.item, cube_for.index)),
             quad_scope: None,
+            penta_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
             clone_cube: false,
             clone_quad: false,
+            clone_penta: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -8850,11 +9491,13 @@ fn gen_quad_item_handler_expr(
             inner_scope: Some((inner_for.item, inner_for.index)),
             cube_scope: Some((cube_for.item, cube_for.index)),
             quad_scope: None,
+            penta_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
             clone_cube: true,
             clone_quad: false,
+            clone_penta: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -8887,11 +9530,13 @@ fn gen_penta_item_expr(
             inner_scope: Some((inner_for.item, inner_for.index)),
             cube_scope: Some((cube_for.item, cube_for.index)),
             quad_scope: Some((quad_for.item, quad_for.index)),
+            penta_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
             clone_cube: false,
             clone_quad: false,
+            clone_penta: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -8918,11 +9563,87 @@ fn gen_penta_item_handler_expr(
             inner_scope: Some((inner_for.item, inner_for.index)),
             cube_scope: Some((cube_for.item, cube_for.index)),
             quad_scope: Some((quad_for.item, quad_for.index)),
+            penta_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
             clone_cube: true,
             clone_quad: true,
+            clone_penta: false,
+            state_recv: StateRecv::SelfField,
+        },
+    )
+}
+
+/// `gen_expr` with ALL SIX list scopes resolved (M38, per-item⁶): the
+/// hexa body's binds see the L6 list's `item`/`index` params, the L5
+/// list's `penta_item`/`penta_index` params, the L4 list's
+/// `quad_item`/`quad_index` params, the L3 list's `cube_item`/`cube_index`
+/// params, the middle list's `inner_item`/`inner_index` params, and the
+/// enclosing list's `outer_item`/`outer_index` params — the L6 source,
+/// binds and keys close over all five enclosing items (the per-item-hexa
+/// surface). Parent state reads take the replay's `s_<field>` params
+/// (state-reading L6 surface is denied upstream).
+fn gen_hexa_item_expr(
+    module: &ViewModule,
+    id: ExprId,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+    quad_for: &lig_ir::fragment::ForIr,
+    penta_for: &lig_ir::fragment::ForIr,
+    hexa_for: &lig_ir::fragment::ForIr,
+) -> Result<proc_macro2::TokenStream, CodegenError> {
+    gen_expr_ctx(
+        module,
+        id,
+        &ExprCtx {
+            item_scope: Some((hexa_for.item, hexa_for.index)),
+            outer_scope: Some((outer_for.item, outer_for.index)),
+            inner_scope: Some((inner_for.item, inner_for.index)),
+            cube_scope: Some((cube_for.item, cube_for.index)),
+            quad_scope: Some((quad_for.item, quad_for.index)),
+            penta_scope: Some((penta_for.item, penta_for.index)),
+            clone_item: false,
+            clone_outer: false,
+            clone_inner: false,
+            clone_cube: false,
+            clone_quad: false,
+            clone_penta: false,
+            state_recv: StateRecv::SParams,
+        },
+    )
+}
+
+/// `gen_expr` for a HEXA per-item HANDLER body (M38): all six scopes
+/// substitute at every nesting level on the `self` receiver, every item
+/// clones per reference (a handler may read any of them twice).
+fn gen_hexa_item_handler_expr(
+    module: &ViewModule,
+    id: ExprId,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+    quad_for: &lig_ir::fragment::ForIr,
+    penta_for: &lig_ir::fragment::ForIr,
+    hexa_for: &lig_ir::fragment::ForIr,
+) -> Result<proc_macro2::TokenStream, CodegenError> {
+    gen_expr_ctx(
+        module,
+        id,
+        &ExprCtx {
+            item_scope: Some((hexa_for.item, hexa_for.index)),
+            outer_scope: Some((outer_for.item, outer_for.index)),
+            inner_scope: Some((inner_for.item, inner_for.index)),
+            cube_scope: Some((cube_for.item, cube_for.index)),
+            quad_scope: Some((quad_for.item, quad_for.index)),
+            penta_scope: Some((penta_for.item, penta_for.index)),
+            clone_item: true,
+            clone_outer: true,
+            clone_inner: true,
+            clone_cube: true,
+            clone_quad: true,
+            clone_penta: true,
             state_recv: StateRecv::SelfField,
         },
     )
