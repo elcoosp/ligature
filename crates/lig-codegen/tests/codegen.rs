@@ -2313,3 +2313,116 @@ export function Penta() {
         "the L5 fire fn stays index-quint-addressed: {text}"
     );
 }
+
+#[test]
+fn for_event_hexa_nested_list_compiles_per_item_hexa() {
+    // The M37 report's "Remaining gaps / risks": "Per-item⁶ lists (a list
+    // on the L5 body) keep the precise E118 denial — the next level keeps
+    // the one-level-per-milestone recipe (carried, unchanged)" — the hexa
+    // zone of the E118 discipline lifts. The acceptance line this test
+    // pins: a For on the L5 body compiles, the L6 list mounts per
+    // inner-inner-inner-inner item inside the penta replay (the L6
+    // reconcile addresses the PENTA ITEM fragment's own list table — one
+    // outer index, one inner index, one cube index, one quad index, one
+    // penta index, one inner-inner-inner-inner-inner index), and dispatch
+    // rides index-HEXA-addressed fire fns.
+    let src = r#"import { For } from "solid-js";
+
+export function Hexa() {
+  const [groups, setGroups] = createSignal([[[[[["alpha", "beta"]]]]]]);
+  const [picked, setPicked] = createSignal("");
+  return (
+    <For each={groups()} key={(g) => g.length}>
+      {(g) => (
+        <ul>
+          <For each={g} key={(s) => s.length}>
+            {(s) => (
+              <li>
+                <For each={s} key={(t) => t.length}>
+                  {(t) => (
+                    <div>
+                      <For each={t} key={(u) => u.length}>
+                        {(u) => (
+                          <p>
+                            <For each={u} key={(v) => v.length}>
+                              {(v) => (
+                                <section>
+                                  <For each={v} key={(n) => n}>
+                                    {(n) => <span onClick={() => setPicked(n)}>{n}</span>}
+                                  </For>
+                                </section>
+                              )}
+                            </For>
+                          </p>
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </For>
+              </li>
+            )}
+          </For>
+        </ul>
+      )}
+    </For>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "for-event-hexa.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect(
+            "codegen: an event inside a list on the L5 body compiles — the per-item⁶ \
+                 zone of the E118 discipline lifts with the M37 mechanism one level deeper",
+        )
+        .text;
+    // The L6 reconcile rides the PENTA apply — the fan-out rides the penta
+    // replay (one outer index, one inner index, one cube index, one quad
+    // index, one penta index, one inner-inner-inner-inner-inner index), the
+    // M36 single-mechanism discipline two lists deeper.
+    let penta_apply = text
+        .split("fn apply_item_f")
+        .nth(5)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the penta per-item apply fn is emitted")
+        .to_string();
+    assert!(
+        penta_apply.contains("reconcile_item_f"),
+        "the L6 list reconciles inside the penta replay: {penta_apply}"
+    );
+    // The L6 reconcile addresses the PENTA ITEM fragment's own list table
+    // (the per-item⁶ state): keyed plan, list_insert with the L6 body
+    // template, and the attach per fresh inner-inner-inner-inner-inner
+    // item. The hexa trio precedes the L5 reconcile in emission order (the
+    // hexa fns join the free-fn set first), so nth(1) is the L6 reconcile.
+    let hexa = text
+        .split("fn reconcile_item_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the hexa reconcile fn is emitted")
+        .to_string();
+    assert!(
+        hexa.contains("list_insert("),
+        "the L6 list mounts on the penta item fragment's table: {hexa}"
+    );
+    assert!(
+        hexa.contains(".attach("),
+        "the L6 handler attaches per fresh inner-inner-inner-inner-inner item: {hexa}"
+    );
+    assert!(
+        hexa.contains("penta_item"),
+        "the L6 reconcile carries the penta item (the per-item⁶ surface): {hexa}"
+    );
+    // Dispatch rides the index-HEXA-addressed fire fn: one outer index, one
+    // inner index, one cube index, one quad index, one penta index, one
+    // inner-inner-inner-inner-inner index (prettyplease puts each param on
+    // its own line).
+    assert!(
+        text.contains("pub fn fire_f")
+            && text.contains("outer_index: usize,")
+            && text.contains("inner_index: usize,")
+            && text.contains("cube_index: usize,")
+            && text.contains("quad_index: usize,")
+            && text.contains("penta_index: usize,"),
+        "the L6 fire fn stays index-hexa-addressed: {text}"
+    );
+}
