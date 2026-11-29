@@ -403,3 +403,13 @@ name = "codegen_branch_fill_event"
 metric = "time"
 budget = 5500.0
 note = "M40 reference median 1013.05 µs (lig budgets, release, Linux x86_64; the record-channel attach section, the parent-owned effect run arm and the dispatch glue ride generate_module); ≈5.4× headroom"
+
+# M41 (per-item⁸): the octo-list codegen workload — the L8 reconcile
+# called from the hepta replay, the L8 keyed plan on the hepta item
+# fragment's own list table, and the index-oct fire fns ride
+# generate_module.
+[[budget]]
+name = "codegen_for_event_octo"
+metric = "time"
+budget = 28000.0
+note = "M41 reference median 5301.65 µs (lig budgets, release, Linux x86_64; the octo reconcile + apply + key trio and the index-oct fire fn ride generate_module); ≈5.3× headroom"
