@@ -338,6 +338,7 @@ fn samples_for(name: &str) -> usize {
         | "codegen_for_event_penta"
         | "codegen_for_event_hexa"
         | "codegen_for_event_hepta"
+        | "codegen_for_event_octo"
         | "codegen_branch_fill_child"
         | "codegen_branch_fill_reactive"
         | "codegen_branch_fill_attr"
@@ -478,6 +479,15 @@ fn for_event_hexa_source(root: &Path) -> String {
 /// harness share one source.
 fn for_event_hepta_source(root: &Path) -> String {
     let path = root.join("fixtures/conformance/for-event-hepta/input.solid.tsx");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// The octo-list fixture (the M41 codegen bench's workload: the per-item⁸
+/// replay's octo reconcile + apply + key trio and the index-oct fire
+/// fns), read from the committed fixture so the gate and the parity
+/// harness share one source.
+fn for_event_octo_source(root: &Path) -> String {
+    let path = root.join("fixtures/conformance/for-event-octo/input.solid.tsx");
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
@@ -862,6 +872,14 @@ fn measure(name: &str, root: &Path) -> f64 {
                 black_box(u);
             })
         }
+        "codegen_for_event_octo" => {
+            let src = for_event_octo_source(root);
+            let m = lig_parse_solid::lower_module(&src, "for-event-octo.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
         "codegen_branch_fill_child" => {
             let src = branch_fill_child_source(root);
             let m = lig_parse_solid::lower_module(&src, "branch-fill-child.tsx").expect("lower");
@@ -1074,6 +1092,7 @@ const REGISTRY: &[&str] = &[
     "codegen_for_event_penta",
     "codegen_for_event_hexa",
     "codegen_for_event_hepta",
+    "codegen_for_event_octo",
     "codegen_branch_fill_child",
     "codegen_branch_fill_reactive",
     "codegen_branch_fill_attr",
@@ -1290,10 +1309,11 @@ mod tests {
         // codegen_branch_fill_whole_style, the quad-list zone lifts with
         // codegen_for_event_quad, the penta-list zone lifts with
         // codegen_for_event_penta, the hexa-list zone lifts with
-        // codegen_for_event_hexa, and the hepta-list zone lifts with
-        // codegen_for_event_hepta, and the event lift adds
+        // codegen_for_event_hexa, the hepta-list zone lifts with
+        // codegen_for_event_hepta, the octo-list zone lifts with
+        // codegen_for_event_octo, and the event lift adds
         // codegen_branch_fill_event), all named, no dupes.
-        assert_eq!(REGISTRY.len(), 45);
+        assert_eq!(REGISTRY.len(), 46);
         let mut sorted: Vec<_> = REGISTRY.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
