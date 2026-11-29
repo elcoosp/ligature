@@ -384,3 +384,13 @@ name = "codegen_for_event_hexa"
 metric = "time"
 budget = 18000.0
 note = "M38 reference median 3295 µs (lig budgets, release, Linux x86_64; the hexa reconcile + apply + key trio and the index-hexa fire fn ride generate_module); ≈5.5× headroom"
+
+# M39 (per-item⁷): the hepta-list codegen workload — the L7 reconcile
+# called from the hexa replay, the L7 keyed plan on the hexa item
+# fragment's own list table, and the index-hepta fire fns ride
+# generate_module.
+[[budget]]
+name = "codegen_for_event_hepta"
+metric = "time"
+budget = 22000.0
+note = "M39 reference median 4052.4 µs (lig budgets, release, Linux x86_64; the hepta reconcile + apply + key trio and the index-hepta fire fn ride generate_module); ≈5.4× headroom"
