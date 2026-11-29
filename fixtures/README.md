@@ -35,7 +35,7 @@ leg's `setX` destructures because template assignments synthesize
 match the Solid leg's bindings (the names ride the canonical `strings`
 table).
 
-## Behavior fixtures (50)
+## Behavior fixtures (51)
 
 | Fixture | Behavior pinned |
 | --- | --- |
@@ -58,6 +58,7 @@ table).
 | `for-event-quad` | quad-list events: a keyed inner `For` on the DOUBLY-NESTED body mounts per cube item on the div's own list table and dispatches through the index-quad fire fns (M36) |
 | `for-event-penta` | penta-list events: a keyed inner `For` on the QUADRUPLY-NESTED body mounts per quad item on the p's own list table and dispatches through the index-quint fire fns (M37) |
 | `for-event-hexa` | hexa-list events: a keyed inner `For` on the QUINTUPLY-NESTED body mounts per penta item on the section's own list table and dispatches through the index-hexa fire fns (M38) |
+| `for-event-hepta` | hepta-list events: a keyed inner `For` on the SEXTUPLY-NESTED body mounts per hexa item on the span's own list table and dispatches through the index-hepta fire fns (M39) |
 | `for-event-nested` | nested-list events: a keyed item body's keyed inner `For` mounts per outer item on the item's own list table and dispatches through the index-pair fire fns (M28) |
 | `for-composed-content` | the composed-content owner-direct lift (M18): a fill carried into a branch-mounted child holds a keyed `For`/`v-for` whose body carries BOTH the per-item handler AND a nested outlet with an item-bound fallback — the fill mounts into the fresh instance at branch mount (the per-mount fill assembly), the composed reconcile's receiver-parameterized insert arms attach per fresh item, the shared replay mounts the fallback per item and re-applies its item-bound binds, keyed rotations move the same slabs without rebuilds or re-attaches, removals dispose with the item, and the branch cycle rebuilds everything per mount |
 | `for-keyed` | keyed list reconciliation (M5): `<For key={(t) => t}>` / `v-for … :key="t"` — identity keys on both legs, `plan_keyed` LIS-stable moves in the generated unit |
