@@ -7027,9 +7027,9 @@ fn emit_item_nested_list_arm(
 /// Fail-closed on every shape the arm cannot address: state-reading L3
 /// sources/binds/keys (the state→per-item fan-out is the M14 boundary), L3
 /// sources other than the inner item binding (the backend lattice types
-/// the item-bound list only), a list on the L3 body (per-item⁴ keeps the
-/// fail-closed discipline), structural dynamics inside the L3 body, and any
-/// deeper fragment below it (the boundary moves, it does not disappear).
+/// the item-bound list only), structural dynamics inside the L3 body, and
+/// any deeper fragment below it (the boundary moves, it does not
+/// disappear).
 fn emit_item_cube_list_arm(
     module: &ViewModule,
     frags: &[FragInfo],
@@ -7112,10 +7112,17 @@ fn emit_item_cube_list_arm(
         ));
     }
     // Validate + compile the L3 body's OWN surface: scalar binds and events
-    // admit; ANYTHING structural keeps the fail-closed discipline — a list
-    // on the L3 body is the per-item⁴ boundary, the rest is the M28
-    // structural backstop.
+    // admit; since M36 the body's OWN nested list admits (the quad arm —
+    // the L4 list mounts per cube item inside the cube replay); anything
+    // structural keeps the fail-closed discipline — the cube surface is
+    // exactly the cube replay's reach.
     let mut binds: Vec<proc_macro2::TokenStream> = Vec::new();
+    // M36: the quad reconcile's commit rides the CUBE apply — the replay
+    // loop's fan-out re-runs it per cube item per pass (the M30 commit
+    // discipline, one list deeper).
+    let mut quad_commits: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut quad_free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut quad_fire_fns: Vec<proc_macro2::TokenStream> = Vec::new();
     for (cdi, cd) in cube_body.dynamics.iter().enumerate() {
         match &cd.kind {
             DynamicKind::Text
@@ -7136,12 +7143,23 @@ fn emit_item_cube_list_arm(
                 }
             }
             DynamicKind::Event { .. } => {}
-            DynamicKind::For(_) => {
-                return Err(CodegenError::Unsupported(
-                    "a list on the doubly-nested body (per-item × per-item × per-item × \
-                     per-item) keeps the fail-closed discipline — the boundary moves, \
-                     it does not disappear",
-                ));
+            DynamicKind::For(quad_for) => {
+                let (fns, fires) = emit_item_quad_list_arm(
+                    module,
+                    frags,
+                    prefix,
+                    outer_for,
+                    inner_for,
+                    cube_for,
+                    quad_for,
+                    outer_item_ty,
+                    inner_item_ty,
+                    &cube_item_ty,
+                    cdi,
+                    &mut quad_commits,
+                )?;
+                quad_free_fns.extend(fns);
+                quad_fire_fns.extend(fires);
             }
             DynamicKind::If(_)
             | DynamicKind::Component(_)
@@ -7187,7 +7205,9 @@ fn emit_item_cube_list_arm(
     // The cube free fns: reconcile + apply (+ key when keyed). The reconcile
     // addresses the INNER ITEM fragment's list table (`f` — the inner
     // replay's per-item fragment), the cube apply re-applies the L3 binds
-    // per pass with ALL THREE items substituted.
+    // per pass with ALL THREE items substituted. The quad fns (M36) join
+    // them, and the cube apply carries the quad reconcile's commit (the
+    // fan-out rides the cube replay).
     let mut free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
     free_fns.push(quote! {
         fn #apply_cube(g: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
@@ -7195,8 +7215,10 @@ fn emit_item_cube_list_arm(
                        inner_item: #inner_ty_lit, inner_index: i64,
                        item: #cube_ty_lit, index: i64) {
             #(#binds)*
+            #(#quad_commits)*
         }
     });
+    free_fns.extend(quad_free_fns);
     if let Some(key_id) = cube_for.key {
         let key_expr = module.exprs.get(key_id);
         let key_ty = match key_expr {
@@ -7400,6 +7422,442 @@ fn emit_item_cube_list_arm(
             }
         });
     }
+    fire_fns.extend(quad_fire_fns);
+    Ok((free_fns, fire_fns))
+}
+
+/// The per-item quad-list arm (M36, the quadruply-nested zone of the E118
+/// discipline): one For dynamic on the CUBE body, emitted INSIDE the cube
+/// replay — the M30 arm one level deeper. The L4 list mounts per
+/// inner-inner item — the quad reconcile addresses the CUBE ITEM fragment's
+/// own list table (`ensure_list` resolves the L4 For's branch anchor on the
+/// cube body's numbering; each cube item is its own `Fragment`), so the
+/// per-item-quad state is the fragment-per-item itself: one outer index,
+/// one inner index, one cube index, one inner-inner-inner index, no
+/// parallel store (the recursive teardown disposes the L4 table with the
+/// cube item). The L4 body's own scalar binds and events admit (the binds
+/// re-apply per replay pass through the quad apply — the M30 bind
+/// discipline one level deeper; the L4 events attach ONCE per fresh
+/// inner-inner-inner item at the quad insert arm, the M15 attach
+/// discipline three levels deeper). The replay call site is ONE commit in
+/// the cube apply (`quad_commits` — the caller folds it into
+/// `apply_item_f{cube_body}`), so the replay contexts (keyed, unkeyed,
+/// composed) cannot drift — the M27/M28/M30 single-mechanism discipline.
+///
+/// Returns the quad free fns (the L4 reconcile/apply/key trio, module-level
+/// like the body's own apply fn) and the quad fire fns (one per L4 event
+/// dynamic — index-QUAD-addressed dispatch: outer index, inner index, cube
+/// index, inner-inner-inner index).
+///
+/// # Errors
+/// Fail-closed on every shape the arm cannot address: state-reading L4
+/// sources/binds/keys (the state→per-item fan-out is the M14 boundary), L4
+/// sources other than the cube item binding (the backend lattice types
+/// the item-bound list only), a list on the L4 body (per-item⁵ keeps the
+/// fail-closed discipline), structural dynamics inside the L4 body, and any
+/// deeper fragment below it (the boundary moves, it does not disappear).
+fn emit_item_quad_list_arm(
+    module: &ViewModule,
+    frags: &[FragInfo],
+    prefix: &str,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+    quad_for: &lig_ir::fragment::ForIr,
+    outer_item_ty: &Ty,
+    inner_item_ty: &Ty,
+    cube_item_ty: &Ty,
+    di: usize,
+    quad_commits: &mut Vec<proc_macro2::TokenStream>,
+) -> Result<(Vec<proc_macro2::TokenStream>, Vec<proc_macro2::TokenStream>), CodegenError> {
+    if expr_reads_state(module.exprs.get(quad_for.source)) {
+        return Err(CodegenError::Unsupported(
+            "state-reading quadruply-nested-list sources need the state-to-per-item fan-out \
+             (the M14 per-item slot-bind boundary) — keep the source item-bound",
+        ));
+    }
+    if let Some(key_id) = quad_for.key
+        && expr_reads_state(module.exprs.get(key_id))
+    {
+        return Err(CodegenError::Unsupported(
+            "state-reading quadruply-nested-list keys need the state-to-per-item fan-out \
+             (the M14 per-item slot-bind boundary) — keep the key item-bound",
+        ));
+    }
+    // The L4 item type: the source reads the cube item binding directly
+    // (`each={t}`), so its element type IS the cube item's element type.
+    let quad_item_ty: Ty = match module.exprs.get(quad_for.source) {
+        lig_ir::expr::Expr::Local(l) if *l == cube_for.item => match cube_item_ty {
+            Ty::List(inner) => (**inner).clone(),
+            _ => {
+                return Err(CodegenError::Unsupported(
+                    "the quadruply-nested list source must lower to a list — the cube \
+                     item's element type carries the L4 item type",
+                ));
+            }
+        },
+        _ => {
+            return Err(CodegenError::Unsupported(
+                "the quadruply-nested list source must read the cube item binding directly \
+                 (item-bound lists only — the backend lattice types the item's element \
+                 list; state-reading sources keep the M14 boundary)",
+            ));
+        }
+    };
+    let cube_body = &module.fragments[cube_for.body.get() as usize];
+    let Some(quad_slot) = branch_slot_of_dynamic(cube_body, di as u32) else {
+        return Err(CodegenError::Unsupported(
+            "quadruply-nested dynamic carries no branch anchor slot",
+        ));
+    };
+    let Some(quad_info) = frags.iter().find(|f| f.id == quad_for.body) else {
+        return Err(CodegenError::Unsupported(
+            "quadruply-nested body missing from the component tree",
+        ));
+    };
+    let quad_body = &module.fragments[quad_for.body.get() as usize];
+    // M36: the L4 body's own nested list bodies would be the per-item⁵
+    // shape (denied precisely in the dynamics loop below); any OTHER
+    // fragment below the L4 body keeps the structural denial — the
+    // boundary moves, it does not disappear.
+    let quad_sublists: Vec<FragmentId> = quad_body
+        .dynamics
+        .iter()
+        .filter_map(|d| match &d.kind {
+            DynamicKind::For(f) => Some(f.body),
+            _ => None,
+        })
+        .collect();
+    if quad_body
+        .children
+        .iter()
+        .any(|c| !quad_sublists.contains(c))
+    {
+        return Err(CodegenError::Unsupported(
+            "structural content inside quadruply-nested list bodies is not admitted — \
+             per-item composition beyond the L4 body's own surface is the \
+             foundation follow-up",
+        ));
+    }
+    // Validate + compile the L4 body's OWN surface: scalar binds and events
+    // admit; ANYTHING structural keeps the fail-closed discipline — a list
+    // on the L4 body is the per-item⁵ boundary, the rest is the M28
+    // structural backstop.
+    let mut binds: Vec<proc_macro2::TokenStream> = Vec::new();
+    for (qdi, qd) in quad_body.dynamics.iter().enumerate() {
+        match &qd.kind {
+            DynamicKind::Text
+            | DynamicKind::Class
+            | DynamicKind::Attr { .. }
+            | DynamicKind::StyleProp { .. }
+            | DynamicKind::Style => {
+                if expr_reads_state(module.exprs.get(qd.expr)) {
+                    return Err(CodegenError::Unsupported(
+                        "state-reading binds inside quadruply-nested list bodies need the \
+                         state-to-per-item fan-out (the M14 per-item slot-bind \
+                         boundary)",
+                    ));
+                }
+                if let Some(ts) =
+                    quad_bind_commit(module, qd, qdi, outer_for, inner_for, cube_for, quad_for)?
+                {
+                    binds.push(ts);
+                }
+            }
+            DynamicKind::Event { .. } => {}
+            DynamicKind::For(_) => {
+                return Err(CodegenError::Unsupported(
+                    "a list on the quadruply-nested body (per-item⁵) keeps the \
+                     fail-closed discipline — the boundary moves, it does not disappear",
+                ));
+            }
+            DynamicKind::If(_)
+            | DynamicKind::Component(_)
+            | DynamicKind::Slot { .. }
+            | DynamicKind::Html
+            | DynamicKind::Ref
+            | DynamicKind::Children
+            | DynamicKind::PropPass { .. } => {
+                return Err(CodegenError::Unsupported(
+                    "structural dynamics inside quadruply-nested list bodies are not \
+                     admitted — per-item composition beyond the L4 body's own surface \
+                     keeps the fail-closed discipline",
+                ));
+            }
+        }
+    }
+    let quad_tpl = tpl_ident(prefix, quad_info.template_id);
+    let quad_holes = hole_ident(prefix, quad_info.id.get() as usize);
+    let quad_branches = branch_ident(prefix, quad_info.id.get() as usize);
+    let outer_ty_lit: syn::Type = syn::parse_str(&ty_name(outer_item_ty)).expect("valid item type");
+    let inner_ty_lit: syn::Type = syn::parse_str(&ty_name(inner_item_ty)).expect("valid item type");
+    let cube_ty_lit: syn::Type = syn::parse_str(&ty_name(cube_item_ty)).expect("valid item type");
+    let quad_ty_lit: syn::Type = syn::parse_str(&ty_name(&quad_item_ty)).expect("valid item type");
+    let apply_quad = syn::Ident::new(
+        &format!("apply_item_f{}", quad_for.body.get()),
+        Span::call_site(),
+    );
+    let reconcile_quad = syn::Ident::new(
+        &format!("reconcile_item_f{}", quad_for.body.get()),
+        Span::call_site(),
+    );
+    let key_quad = syn::Ident::new(
+        &format!("key_of_f{}", quad_for.body.get()),
+        Span::call_site(),
+    );
+    let quad_src = gen_quad_item_expr(
+        module,
+        quad_for.source,
+        outer_for,
+        inner_for,
+        cube_for,
+        quad_for,
+    )?;
+    let slot = quad_slot;
+    // The per-item event attaches (M15, three levels deeper): one attach
+    // commit per event dynamic of the L4 body, emitted inside the quad
+    // reconcile's INSERT arms so every fresh inner-inner-inner item's
+    // element gets its handler record exactly once.
+    let keyed_event_attaches = item_event_attaches(module, quad_for, &quote!(f), &quote!(index));
+    let unkeyed_event_attaches = item_event_attaches(module, quad_for, &quote!(f), &quote!(i));
+    // The quad free fns: reconcile + apply (+ key when keyed). The reconcile
+    // addresses the CUBE ITEM fragment's list table (`f` — the cube
+    // replay's per-item fragment), the quad apply re-applies the L4 binds
+    // per pass with ALL FOUR items substituted.
+    let mut free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    free_fns.push(quote! {
+        fn #apply_quad(g: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
+                       outer_item: #outer_ty_lit, outer_index: i64,
+                       inner_item: #inner_ty_lit, inner_index: i64,
+                       cube_item: #cube_ty_lit, cube_index: i64,
+                       item: #quad_ty_lit, index: i64) {
+            #(#binds)*
+        }
+    });
+    if let Some(key_id) = quad_for.key {
+        let key_expr = module.exprs.get(key_id);
+        let key_ty = match key_expr {
+            lig_ir::expr::Expr::Local(l) if *l == quad_for.item => quad_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if quad_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == cube_for.item => cube_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if cube_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == inner_for.item => inner_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if inner_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == outer_for.item => outer_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if outer_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            _ => codegen_ty_of(module, key_expr),
+        };
+        let raw = gen_quad_item_expr(module, key_id, outer_for, inner_for, cube_for, quad_for)?;
+        let norm = match &key_ty {
+            Ty::Str => quote!(::lig_runtime::key_hash(&(#raw))),
+            Ty::Int | Ty::Float | Ty::Bool => quote!((#raw) as u64),
+            _ => {
+                return Err(CodegenError::Unsupported(
+                    "quadruply-nested-list key must lower to a string or number",
+                ));
+            }
+        };
+        free_fns.push(quote! {
+            fn #key_quad(outer_item: #outer_ty_lit, outer_index: i64,
+                         inner_item: #inner_ty_lit, inner_index: i64,
+                         cube_item: #cube_ty_lit, cube_index: i64,
+                         item: #quad_ty_lit, index: i64) -> u64 {
+                #norm
+            }
+        });
+    }
+    if quad_for.key.is_some() {
+        free_fns.push(quote! {
+            fn #reconcile_quad(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
+                               outer_item: #outer_ty_lit, outer_index: i64,
+                               inner_item: #inner_ty_lit, inner_index: i64,
+                               cube_item: #cube_ty_lit, cube_index: i64) {
+                let slot: usize = #slot;
+                let items: ::alloc::vec::Vec<#quad_ty_lit> =
+                    ::core::clone::Clone::clone(&(#quad_src));
+                let old_len = f.list_len(slot);
+                let mut old_keys: ::alloc::vec::Vec<u64> =
+                    ::alloc::vec::Vec::with_capacity(old_len);
+                for i in 0..old_len {
+                    old_keys.push(f.list_key(slot, i).unwrap_or(u64::MAX));
+                }
+                let mut new_keys: ::alloc::vec::Vec<u64> =
+                    ::alloc::vec::Vec::with_capacity(items.len());
+                for (i, it) in items.iter().enumerate() {
+                    new_keys.push(#key_quad(
+                        outer_item.clone(),
+                        outer_index,
+                        inner_item.clone(),
+                        inner_index,
+                        cube_item.clone(),
+                        cube_index,
+                        it.clone(),
+                        i as i64,
+                    ));
+                }
+                for step in ::lig_runtime::plan_keyed(&old_keys, &new_keys) {
+                    match step {
+                        ::lig_runtime::SeqOp::Remove { index } => {
+                            f.list_remove(h, slot, index);
+                        }
+                        ::lig_runtime::SeqOp::Move { from, to } => {
+                            f.list_move(h, slot, from, to);
+                        }
+                        ::lig_runtime::SeqOp::Insert { key, index } => {
+                            f.list_insert(
+                                h,
+                                slot,
+                                index,
+                                key,
+                                #quad_tpl,
+                                #quad_holes,
+                                #quad_branches,
+                            );
+                            #keyed_event_attaches
+                        }
+                    }
+                }
+                for (i, it) in items.iter().enumerate() {
+                    if let Some(g) = f.list_item_mut(slot, i) {
+                        #apply_quad(
+                            g,
+                            h,
+                            outer_item.clone(),
+                            outer_index,
+                            inner_item.clone(),
+                            inner_index,
+                            cube_item.clone(),
+                            cube_index,
+                            it.clone(),
+                            i as i64,
+                        );
+                    }
+                }
+            }
+        });
+    } else {
+        free_fns.push(quote! {
+            fn #reconcile_quad(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
+                               outer_item: #outer_ty_lit, outer_index: i64,
+                               inner_item: #inner_ty_lit, inner_index: i64,
+                               cube_item: #cube_ty_lit, cube_index: i64) {
+                let slot: usize = #slot;
+                let items: ::alloc::vec::Vec<#quad_ty_lit> =
+                    ::core::clone::Clone::clone(&(#quad_src));
+                let old = f.list_len(slot);
+                let common = old.min(items.len());
+                for i in common..items.len() {
+                    f.list_insert(
+                        h,
+                        slot,
+                        i,
+                        i as u64,
+                        #quad_tpl,
+                        #quad_holes,
+                        #quad_branches,
+                    );
+                    #unkeyed_event_attaches
+                }
+                for i in (common..old).rev() {
+                    f.list_remove(h, slot, i);
+                }
+                for (i, it) in items.iter().enumerate() {
+                    if let Some(g) = f.list_item_mut(slot, i) {
+                        #apply_quad(
+                            g,
+                            h,
+                            outer_item.clone(),
+                            outer_index,
+                            inner_item.clone(),
+                            inner_index,
+                            cube_item.clone(),
+                            cube_index,
+                            it.clone(),
+                            i as i64,
+                        );
+                    }
+                }
+            }
+        });
+    }
+    // The replay commit: the quad reconcile rides the CUBE apply — the
+    // replay loop's fan-out re-runs it per cube item per pass (the M30
+    // commit discipline, one list deeper).
+    quad_commits.push(quote! {
+        #reconcile_quad(g, h, outer_item.clone(), outer_index, inner_item.clone(), inner_index, item.clone(), index);
+    });
+    // The quad fire fns: one per event dynamic of the L4 body. Each captures
+    // the payload, re-evaluates ALL FOUR sources — the outer source through
+    // `self`, the inner source through the live outer item, the L3 source
+    // through the live inner item, the L4 source through the live cube item
+    // — substitutes every item/index into the handler body, and flushes
+    // through the checked front (a stale index quad is a no-op; a
+    // non-converging schedule reports the typed `CycleError`).
+    let mut fire_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    let outer_src = gen_expr(module, outer_for.source)?;
+    let inner_fire_src = gen_nested_item_expr(module, inner_for.source, outer_for, inner_for)?;
+    let cube_fire_src =
+        gen_cube_item_expr(module, cube_for.source, outer_for, inner_for, cube_for)?;
+    for (bdi, bd) in quad_body.dynamics.iter().enumerate() {
+        let DynamicKind::Event { .. } = &bd.kind else {
+            continue;
+        };
+        // A reactionless event never attaches (the insert-arm attaches skip
+        // it too), so it gets no fire fn — one fn per attached event, the
+        // M15 contract.
+        if bd.reaction.is_none() {
+            continue;
+        }
+        let body =
+            gen_quad_item_handler_expr(module, bd.expr, outer_for, inner_for, cube_for, quad_for)?;
+        let fire = syn::Ident::new(
+            &format!("fire_f{}_d{}", quad_for.body.get(), bdi),
+            Span::call_site(),
+        );
+        fire_fns.push(quote! {
+            /// Per-item dispatch glue for a quadruply-nested-list event (M36,
+            /// per-item⁴): capture the event payload, re-evaluate ALL FOUR
+            /// sources — the outer through `self`, the inner through the
+            /// live outer item, the L3 through the live inner item, the L4
+            /// through the live cube item — substitute every item/index into
+            /// the handler body, and flush through the checked front — the
+            /// per-item-quad analogue of the body fire fns; a stale index
+            /// quad returns, and a non-converging schedule reports the typed
+            /// `CycleError` (LIG-E401) instead of panicking inside the event.
+            pub fn #fire(&mut self, h: &mut dyn Host, outer_index: usize, inner_index: usize, cube_index: usize, index: usize, ev: &::lig_runtime::EvData) -> Result<(), ::lig_runtime::CycleError> {
+                self.ev = ev.clone();
+                let outer_items: ::alloc::vec::Vec<#outer_ty_lit> =
+                    ::core::clone::Clone::clone(&(#outer_src));
+                let Some(outer_item) = outer_items.get(outer_index) else {
+                    return Ok(());
+                };
+                let outer_index = outer_index as i64;
+                let outer_item = outer_item.clone();
+                let inner_items: ::alloc::vec::Vec<#inner_ty_lit> =
+                    ::core::clone::Clone::clone(&(#inner_fire_src));
+                let Some(inner_item) = inner_items.get(inner_index) else {
+                    return Ok(());
+                };
+                let inner_index = inner_index as i64;
+                let inner_item = inner_item.clone();
+                let cube_items: ::alloc::vec::Vec<#cube_ty_lit> =
+                    ::core::clone::Clone::clone(&(#cube_fire_src));
+                let Some(cube_item) = cube_items.get(cube_index) else {
+                    return Ok(());
+                };
+                let cube_index = cube_index as i64;
+                let cube_item = cube_item.clone();
+                let items: ::alloc::vec::Vec<#quad_ty_lit> =
+                    ::core::clone::Clone::clone(&(#quad_src));
+                let Some(item) = items.get(index) else {
+                    return Ok(());
+                };
+                let index = index as i64;
+                #body;
+                ::lig_runtime::flush_checked(self, h)
+            }
+        });
+    }
     Ok((free_fns, fire_fns))
 }
 
@@ -7484,6 +7942,92 @@ fn cube_bind_commit(
     })
 }
 
+/// One quadruply-nested-list bind commit for the per-item quad-list arm
+/// (M36): the L4 body's scalar dynamics addressed on the
+/// inner-inner-inner item's fragment (`g`), with all four item/index pairs
+/// substituted — the body's commit shapes, four borrow levels deeper.
+fn quad_bind_commit(
+    module: &ViewModule,
+    d: &lig_ir::fragment::DynamicIr,
+    di: usize,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+    quad_for: &lig_ir::fragment::ForIr,
+) -> Result<Option<proc_macro2::TokenStream>, CodegenError> {
+    let v = gen_quad_item_expr(module, d.expr, outer_for, inner_for, cube_for, quad_for)?;
+    Ok(match &d.kind {
+        DynamicKind::Text => {
+            // The four item bindings are the apply fns' `String` params
+            // (deref coerces at `&str`); the index bindings are `i64` and
+            // must stringify; parent-state reads follow their declared type
+            // (and are denied upstream — the L4 surface is item-scoped).
+            let is_str = match module.exprs.get(d.expr) {
+                lig_ir::expr::Expr::Local(l)
+                    if *l == quad_for.item
+                        || *l == cube_for.item
+                        || *l == inner_for.item
+                        || *l == outer_for.item =>
+                {
+                    true
+                }
+                lig_ir::expr::Expr::Local(l) if quad_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if cube_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if inner_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if outer_for.index.is_some_and(|ix| ix == *l) => false,
+                other => matches!(
+                    codegen_ty_of(module, other),
+                    Ty::Str | Ty::List(_) | Ty::Bool
+                ),
+            };
+            if is_str {
+                Some(quote! { g.set_text(h, #di, &(#v)); })
+            } else {
+                Some(quote! {
+                    {
+                        let mut buf = [0u8; 20];
+                        g.set_text(h, #di, ::lig_runtime::format_i64(&mut buf, #v));
+                    }
+                })
+            }
+        }
+        DynamicKind::Class => Some(quote! { g.set_class(h, #di, Some(&(#v))); }),
+        DynamicKind::Attr { key } => {
+            let key_lit = syn::LitStr::new(module.strings.get(*key), Span::call_site());
+            let is_str = matches!(
+                codegen_ty_of(module, module.exprs.get(d.expr)),
+                Ty::Str | Ty::List(_) | Ty::Bool
+            );
+            if is_str {
+                Some(quote! {
+                    g.set_attr(h, #di, #key_lit, Some(::lig_runtime::AttrVal::Str(&(#v))));
+                })
+            } else {
+                Some(quote! {
+                    g.set_attr(
+                        h,
+                        #di,
+                        #key_lit,
+                        Some(::lig_runtime::AttrVal::Num((#v) as f64)),
+                    );
+                })
+            }
+        }
+        DynamicKind::StyleProp { prop } => {
+            let prop_id = prop.get();
+            Some(quote! {
+                g.set_style_dyn(h, #di, &[(#prop_id, ::lig_runtime::PropVal::Raw(&(#v)))]);
+            })
+        }
+        DynamicKind::Style => {
+            // ADR-0049: the whole-style bind re-applies per replay pass —
+            // the value IS the style text (§8.1), applied wholesale.
+            Some(quote! { g.set_style_str(h, #di, &(#v)); })
+        }
+        _ => None,
+    })
+}
+
 /// `gen_expr` with `item`/`index` locals resolved (item bodies see the item
 /// value and position; parent state reads take the replay's `s_<field>`
 /// params). M15: the substitution threads through EVERY nesting level (the
@@ -7502,9 +8046,11 @@ fn gen_item_expr(
             item_scope: Some((for_ir.item, for_ir.index)),
             outer_scope: None,
             inner_scope: None,
+            cube_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
+            clone_cube: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -7526,9 +8072,11 @@ fn gen_item_handler_expr(
             item_scope: Some((for_ir.item, for_ir.index)),
             outer_scope: None,
             inner_scope: None,
+            cube_scope: None,
             clone_item: true,
             clone_outer: false,
             clone_inner: false,
+            clone_cube: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -7552,9 +8100,11 @@ fn gen_nested_item_expr(
             item_scope: Some((inner_for.item, inner_for.index)),
             outer_scope: Some((outer_for.item, outer_for.index)),
             inner_scope: None,
+            cube_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
+            clone_cube: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -7576,9 +8126,11 @@ fn gen_nested_item_handler_expr(
             item_scope: Some((inner_for.item, inner_for.index)),
             outer_scope: Some((outer_for.item, outer_for.index)),
             inner_scope: None,
+            cube_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: false,
+            clone_cube: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -7605,9 +8157,11 @@ fn gen_cube_item_expr(
             item_scope: Some((cube_for.item, cube_for.index)),
             outer_scope: Some((outer_for.item, outer_for.index)),
             inner_scope: Some((inner_for.item, inner_for.index)),
+            cube_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
+            clone_cube: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -7630,9 +8184,72 @@ fn gen_cube_item_handler_expr(
             item_scope: Some((cube_for.item, cube_for.index)),
             outer_scope: Some((outer_for.item, outer_for.index)),
             inner_scope: Some((inner_for.item, inner_for.index)),
+            cube_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
+            clone_cube: false,
+            state_recv: StateRecv::SelfField,
+        },
+    )
+}
+
+/// `gen_expr` with ALL FOUR list scopes resolved (M36, per-item⁴): the
+/// quad body's binds see the L4 list's `item`/`index` params, the L3
+/// list's `cube_item`/`cube_index` params, the middle list's
+/// `inner_item`/`inner_index` params, and the enclosing list's
+/// `outer_item`/`outer_index` params — the L4 source, binds and keys close
+/// over all three enclosing items (the per-item-quad surface). Parent
+/// state reads take the replay's `s_<field>` params (state-reading L4
+/// surface is denied upstream).
+fn gen_quad_item_expr(
+    module: &ViewModule,
+    id: ExprId,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+    quad_for: &lig_ir::fragment::ForIr,
+) -> Result<proc_macro2::TokenStream, CodegenError> {
+    gen_expr_ctx(
+        module,
+        id,
+        &ExprCtx {
+            item_scope: Some((quad_for.item, quad_for.index)),
+            outer_scope: Some((outer_for.item, outer_for.index)),
+            inner_scope: Some((inner_for.item, inner_for.index)),
+            cube_scope: Some((cube_for.item, cube_for.index)),
+            clone_item: false,
+            clone_outer: false,
+            clone_inner: false,
+            clone_cube: false,
+            state_recv: StateRecv::SParams,
+        },
+    )
+}
+
+/// `gen_expr` for a QUAD per-item HANDLER body (M36): all four scopes
+/// substitute at every nesting level on the `self` receiver, every item
+/// clones per reference (a handler may read any of them twice).
+fn gen_quad_item_handler_expr(
+    module: &ViewModule,
+    id: ExprId,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+    quad_for: &lig_ir::fragment::ForIr,
+) -> Result<proc_macro2::TokenStream, CodegenError> {
+    gen_expr_ctx(
+        module,
+        id,
+        &ExprCtx {
+            item_scope: Some((quad_for.item, quad_for.index)),
+            outer_scope: Some((outer_for.item, outer_for.index)),
+            inner_scope: Some((inner_for.item, inner_for.index)),
+            cube_scope: Some((cube_for.item, cube_for.index)),
+            clone_item: true,
+            clone_outer: true,
+            clone_inner: true,
+            clone_cube: true,
             state_recv: StateRecv::SelfField,
         },
     )
