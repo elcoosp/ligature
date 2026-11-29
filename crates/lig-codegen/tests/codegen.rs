@@ -2207,3 +2207,109 @@ export function Quad() {
         "the L4 fire fn stays index-quad-addressed: {text}"
     );
 }
+
+#[test]
+fn for_event_penta_nested_list_compiles_per_item_penta() {
+    // The M36 report's "Remaining gaps / risks": "Per-item⁵ lists (a list
+    // on the L4 body) keep the precise E118 denial — the next level keeps
+    // the one-level-per-milestone recipe (carried, unchanged)" — the penta
+    // zone of the E118 discipline lifts. The acceptance line this test
+    // pins: a For on the L4 body compiles, the L5 list mounts per
+    // inner-inner-inner item inside the quad replay (the L5 reconcile
+    // addresses the QUAD ITEM fragment's own list table — one outer index,
+    // one inner index, one cube index, one quad index, one
+    // inner-inner-inner-inner index), and dispatch rides
+    // index-QUINT-addressed fire fns.
+    let src = r#"import { For } from "solid-js";
+
+export function Penta() {
+  const [groups, setGroups] = createSignal([[[[["alpha", "beta"]]]]]);
+  const [picked, setPicked] = createSignal("");
+  return (
+    <For each={groups()} key={(g) => g.length}>
+      {(g) => (
+        <ul>
+          <For each={g} key={(s) => s.length}>
+            {(s) => (
+              <li>
+                <For each={s} key={(t) => t.length}>
+                  {(t) => (
+                    <div>
+                      <For each={t} key={(u) => u.length}>
+                        {(u) => (
+                          <p>
+                            <For each={u} key={(n) => n}>
+                              {(n) => <span onClick={() => setPicked(n)}>{n}</span>}
+                            </For>
+                          </p>
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </For>
+              </li>
+            )}
+          </For>
+        </ul>
+      )}
+    </For>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "for-event-penta.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect(
+            "codegen: an event inside a list on the L4 body compiles — the per-item⁵ \
+                 zone of the E118 discipline lifts with the M36 mechanism one level deeper",
+        )
+        .text;
+    // The L5 reconcile rides the QUAD apply — the fan-out rides the quad
+    // replay (one outer index, one inner index, one cube index, one quad
+    // index, one inner-inner-inner-inner index), the M36 single-mechanism
+    // discipline one level deeper.
+    let quad_apply = text
+        .split("fn apply_item_f")
+        .nth(4)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the quad per-item apply fn is emitted")
+        .to_string();
+    assert!(
+        quad_apply.contains("reconcile_item_f"),
+        "the L5 list reconciles inside the quad replay: {quad_apply}"
+    );
+    // The L5 reconcile addresses the QUAD ITEM fragment's own list table
+    // (the per-item⁵ state): keyed plan, list_insert with the L5 body
+    // template, and the attach per fresh inner-inner-inner-inner item. The
+    // penta trio precedes the L4 reconcile in emission order (the penta fns
+    // join the free-fn set first), so nth(1) is the L5 reconcile.
+    let penta = text
+        .split("fn reconcile_item_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the penta reconcile fn is emitted")
+        .to_string();
+    assert!(
+        penta.contains("list_insert("),
+        "the L5 list mounts on the quad item fragment's table: {penta}"
+    );
+    assert!(
+        penta.contains(".attach("),
+        "the L5 handler attaches per fresh inner-inner-inner-inner item: {penta}"
+    );
+    assert!(
+        penta.contains("quad_item"),
+        "the L5 reconcile carries the quad item (the per-item⁵ surface): {penta}"
+    );
+    // Dispatch rides the index-QUINT-addressed fire fn: one outer index, one
+    // inner index, one cube index, one quad index, one
+    // inner-inner-inner-inner index (prettyplease puts each param on its
+    // own line).
+    assert!(
+        text.contains("pub fn fire_f")
+            && text.contains("outer_index: usize,")
+            && text.contains("inner_index: usize,")
+            && text.contains("cube_index: usize,")
+            && text.contains("quad_index: usize,"),
+        "the L5 fire fn stays index-quint-addressed: {text}"
+    );
+}
