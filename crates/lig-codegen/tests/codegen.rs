@@ -2735,3 +2735,141 @@ export function Octo() {
         "the L8 fire fn stays index-oct-addressed: {text}"
     );
 }
+
+#[test]
+fn for_event_nono_nested_list_compiles_per_item_nono() {
+    // The M41 report's "Remaining gaps / risks": "Per-item⁹ lists (a list
+    // on the L8 body) keep the precise E118 denial — the next level keeps
+    // the one-level-per-milestone recipe (carried, unchanged)" — the nono
+    // zone of the E118 discipline lifts. The acceptance line this test
+    // pins: a For on the L8 body compiles, the L9 list mounts per
+    // inner-inner-inner-inner-inner-inner-inner item inside the octo replay (the
+    // L9 reconcile addresses the OCTO ITEM fragment's own list table — one
+    // outer index, one inner index, one cube index, one quad index, one
+    // penta index, one hexa index, one hepta index, one octo index, one
+    // inner-inner-inner-inner-inner-inner-inner-inner index), and dispatch rides
+    // index-NON-addressed fire fns.
+    let src = r#"import { For } from "solid-js";
+
+export function Nono() {
+  const [groups, setGroups] = createSignal([[[[[[[[["alpha", "beta"]]]]]]]]]);
+  const [picked, setPicked] = createSignal("");
+  return (
+    <For each={groups()} key={(g) => g.length}>
+      {(g) => (
+        <ul>
+          <For each={g} key={(s) => s.length}>
+            {(s) => (
+              <li>
+                <For each={s} key={(t) => t.length}>
+                  {(t) => (
+                    <div>
+                      <For each={t} key={(u) => u.length}>
+                        {(u) => (
+                          <p>
+                            <For each={u} key={(v) => v.length}>
+                              {(v) => (
+                                <section>
+                                  <For each={v} key={(n) => n.length}>
+                                    {(n) => (
+                                      <span>
+                                        <For each={n} key={(w) => w.length}>
+                                          {(w) => (
+                                            <b>
+                                              <For each={w} key={(x) => x.length}>
+                                                {(x) => (
+                                                  <i>
+                                                    <For each={x} key={(y) => y}>
+                                                      {(y) => <em onClick={() => setPicked(y)}>{y}</em>}
+                                                    </For>
+                                                  </i>
+                                                )}
+                                              </For>
+                                            </b>
+                                          )}
+                                        </For>
+                                      </span>
+                                    )}
+                                  </For>
+                                </section>
+                              )}
+                            </For>
+                          </p>
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </For>
+              </li>
+            )}
+          </For>
+        </ul>
+      )}
+    </For>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "for-event-nono.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect(
+            "codegen: an event inside a list on the L8 body compiles — the per-item⁹ \
+                 zone of the E118 discipline lifts with the M41 mechanism one level deeper",
+        )
+        .text;
+    // The L9 reconcile rides the OCTO apply — the fan-out rides the octo
+    // replay (one outer index, one inner index, one cube index, one quad
+    // index, one penta index, one hexa index, one hepta index, one octo
+    // index, one inner-inner-inner-inner-inner-inner-inner-inner index), the
+    // M41 single-mechanism discipline one list deeper.
+    let octo_apply = text
+        .split("fn apply_item_f")
+        .nth(8)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the octo per-item apply fn is emitted")
+        .to_string();
+    assert!(
+        octo_apply.contains("reconcile_item_f"),
+        "the L9 list reconciles inside the octo replay: {octo_apply}"
+    );
+    // The L9 reconcile addresses the OCTO ITEM fragment's own list table
+    // (the per-item⁹ state): keyed plan, list_insert with the L9 body
+    // template, and the attach per fresh inner-inner-inner-inner-inner-
+    // inner-inner item. The nono trio precedes the L8 reconcile in emission
+    // order (the nono fns join the free-fn set first), so nth(1) is the L9
+    // reconcile.
+    let nono = text
+        .split("fn reconcile_item_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the nono reconcile fn is emitted")
+        .to_string();
+    assert!(
+        nono.contains("list_insert("),
+        "the L9 list mounts on the octo item fragment's table: {nono}"
+    );
+    assert!(
+        nono.contains(".attach("),
+        "the L9 handler attaches per fresh inner-inner-inner-inner-inner-inner-inner-inner item: {nono}"
+    );
+    assert!(
+        nono.contains("octo_item"),
+        "the L9 reconcile carries the octo item (the per-item⁹ surface): {nono}"
+    );
+    // Dispatch rides the index-NON-addressed fire fn: one outer index, one
+    // inner index, one cube index, one quad index, one penta index, one
+    // hexa index, one hepta index, one octo index, one
+    // inner-inner-inner-inner-inner-inner-inner-inner index (prettyplease
+    // puts each param on its own line).
+    assert!(
+        text.contains("pub fn fire_f")
+            && text.contains("outer_index: usize,")
+            && text.contains("inner_index: usize,")
+            && text.contains("cube_index: usize,")
+            && text.contains("quad_index: usize,")
+            && text.contains("penta_index: usize,")
+            && text.contains("hexa_index: usize,")
+            && text.contains("hepta_index: usize,")
+            && text.contains("octo_index: usize,"),
+        "the L9 fire fn stays index-non-addressed: {text}"
+    );
+}
