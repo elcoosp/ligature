@@ -46,6 +46,11 @@ pub struct ExprCtx {
     /// `None` everywhere pre-M37; in the penta fns' context the five scopes
     /// resolve innermost first (item → quad → cube → inner → outer).
     pub quad_scope: Option<(StrId, Option<StrId>)>,
+    /// The L5 list's item/index scope (M38, per-item⁶): `Local` reads of
+    /// either render as the hexa fn's `penta_item`/`penta_index` params.
+    /// `None` everywhere pre-M38; in the hexa fns' context the six scopes
+    /// resolve innermost first (item → penta → quad → cube → inner → outer).
+    pub penta_scope: Option<(StrId, Option<StrId>)>,
     /// Whether `Local(item)` reads clone per reference (handler bodies may
     /// read the item more than once; the replay's single-use shapes move).
     pub clone_item: bool,
@@ -61,6 +66,9 @@ pub struct ExprCtx {
     /// Whether `Local(quad_item)` reads clone per reference (penta handler
     /// bodies, same discipline as `clone_item`).
     pub clone_quad: bool,
+    /// Whether `Local(penta_item)` reads clone per reference (hexa handler
+    /// bodies, same discipline as `clone_item`).
+    pub clone_penta: bool,
     /// The state-read discipline of the enclosing fn.
     pub state_recv: StateRecv,
 }
@@ -73,11 +81,13 @@ pub const CTX_SELF: ExprCtx = ExprCtx {
     inner_scope: None,
     cube_scope: None,
     quad_scope: None,
+    penta_scope: None,
     clone_item: false,
     clone_outer: false,
     clone_inner: false,
     clone_cube: false,
     clone_quad: false,
+    clone_penta: false,
     state_recv: StateRecv::SelfField,
 };
 
@@ -177,11 +187,18 @@ fn gen_expr_value(
                     quote!(index)
                 } else {
                     // The ENCLOSING scopes resolve innermost first — the first
-                    // matching scope wins (the M15→M37 substitution chain, one
-                    // row per level: item → quad → cube → inner → outer). A
-                    // scope of `None` is skipped; a local no scope claims is
-                    // denied (fail-closed, the pre-M15 item-expr contract).
+                    // matching scope wins (the M15→M38 substitution chain, one
+                    // row per level: item → penta → quad → cube → inner →
+                    // outer). A scope of `None` is skipped; a local no scope
+                    // claims is denied (fail-closed, the pre-M15 item-expr
+                    // contract).
                     let enclosing = [
+                        (
+                            ctx.penta_scope,
+                            ctx.clone_penta,
+                            "penta_item",
+                            "penta_index",
+                        ),
                         (ctx.quad_scope, ctx.clone_quad, "quad_item", "quad_index"),
                         (ctx.cube_scope, ctx.clone_cube, "cube_item", "cube_index"),
                         (
