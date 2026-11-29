@@ -133,10 +133,10 @@ Render text via {expr}, or build against a web-capable host profile.
 "),
     ("LIG-E118", r#"# LIG-E118 — Event handler beyond the list item body
 
-Status: deny (M1; narrowed by M15, by M17, by M18, by M27, by M28, by M30, then by M36, then by M37)
+Status: deny (M1; narrowed by M15, by M17, by M18, by M27, by M28, by M30, then by M36, then by M37, then by M38)
 
 ## message
-Event handler beyond the list item body, its branch legs, and quadruply-nested list bodies
+Event handler beyond the list item body, its branch legs, and quintuply-nested list bodies
 
 ## explanation
 Per-item dispatch for events DIRECTLY on a `For`/`v-for` body is the M15
@@ -184,7 +184,20 @@ L5 reconcile addresses the QUAD ITEM fragment's own list table so the
 per-item-penta state is the fragment-per-item itself, the L5 handler
 attaches per fresh inner-inner-inner-inner item, and dispatch rides the
 index-QUINT-addressed fire fns: outer index, inner index, cube index, quad
-index, inner-inner-inner-inner index).
+index, inner-inner-inner-inner index). Since M38 the zone narrows a ninth
+time: events on the quintuply-nested bodies' DIRECT nested list bodies
+admit (per-item⁶ composition — the L6 list mounts per penta item inside
+the penta replay, the L6 reconcile addresses the PENTA ITEM fragment's own
+list table so the per-item-hexa state is the fragment-per-item itself, the
+L6 handler attaches per fresh inner-inner-inner-inner-inner item, and
+dispatch rides the index-HEXA-addressed fire fns: outer index, inner
+index, cube index, quad index, penta index,
+inner-inner-inner-inner-inner index). What stays denied is everything
+BEYOND that surface — events inside the legs' own branches and subtrees,
+events inside the nested bodies' own branches, and events inside
+sextuply-nested lists. The remainder needs composition the penta replay
+cannot reach (per-item⁷ and the state-reading fan-out are carried
+boundaries, not codegen flags).
 
 ## suggestion
 Hoist the handler to the list body level (direct, branch-composed, or
@@ -193,7 +206,8 @@ content-composed — all admit), onto a direct branch leg of the item body
 since M28), onto a doubly-nested list body two levels down (admitted since
 M30), onto a triply-nested list body three levels down (admitted since
 M36), onto a quadruply-nested list body four levels down (admitted since
-M37), or extract the row into a keyed component (M13 per-item instance
+M37), onto a quintuply-nested list body five levels down (admitted since
+M38), or extract the row into a keyed component (M13 per-item instance
 identity carries the handler per item).
 "#),
     ("LIG-E401", r"# LIG-E401 — Reactive cycle at runtime
