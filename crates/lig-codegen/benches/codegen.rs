@@ -386,6 +386,18 @@ fn bench_codegen_branch_fill_whole_style(c: &mut Criterion) {
     });
 }
 
+fn bench_codegen_branch_fill_event(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/branch-fill-event/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "branch-fill-event.tsx").expect("fixture lowers");
+    c.bench_function("codegen/branch-fill-event", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("branch-fill-event codegens");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_codegen,
@@ -412,6 +424,7 @@ criterion_group!(
     bench_codegen_branch_fill_attr,
     bench_codegen_branch_fill_class,
     bench_codegen_branch_fill_style,
-    bench_codegen_branch_fill_whole_style
+    bench_codegen_branch_fill_whole_style,
+    bench_codegen_branch_fill_event
 );
 criterion_main!(benches);
