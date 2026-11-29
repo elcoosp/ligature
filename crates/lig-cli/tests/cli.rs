@@ -314,7 +314,7 @@ fn budgets_gate_reports_the_ledger_table() {
     assert!(stdout.contains("gen_counter_bytes"), "bytes row: {stdout}");
     assert!(stdout.contains("7666"), "D-8-pinned byte count: {stdout}");
     assert!(
-        stdout.contains("all 46 row(s) within budget"),
+        stdout.contains("all 47 row(s) within budget"),
         "summary present: {stdout}"
     );
     assert!(
@@ -344,6 +344,10 @@ fn budgets_gate_reports_the_ledger_table() {
     assert!(
         stdout.contains("codegen_for_event_octo"),
         "M41 octo row: {stdout}"
+    );
+    assert!(
+        stdout.contains("codegen_for_event_nono"),
+        "M42 nono row: {stdout}"
     );
     assert!(
         stdout.contains("codegen_branch_fill_event"),
