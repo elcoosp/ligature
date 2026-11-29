@@ -364,3 +364,13 @@ name = "codegen_for_event_quad"
 metric = "time"
 budget = 9300.0
 note = "M36 reference median 1855.8 µs (codegen/for-event-quad bench, release, Linux x86_64; the quad reconcile + apply + key trio and the index-quad fire fn ride generate_module); ≈5.0× headroom"
+
+# Codegen over the penta-list surface (M37): the per-item⁵ mount — the L5
+# reconcile called from the quad replay, the L5 keyed plan on the quad item
+# fragment's own list table, and the index-quint fire fns ride
+# generate_module.
+[[budget]]
+name = "codegen_for_event_penta"
+metric = "time"
+budget = 26000.0
+note = "M37 reference median 5014.3 µs (codegen/for-event-penta bench, release, Linux x86_64; the penta reconcile + apply + key trio and the index-quint fire fn ride generate_module); ≈5.2× headroom"
