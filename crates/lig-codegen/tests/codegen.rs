@@ -2110,3 +2110,100 @@ export function Cube() {
         "the L3 fire fn stays index-triple-addressed: {text}"
     );
 }
+
+#[test]
+fn for_event_quad_nested_list_compiles_per_item_quad() {
+    // The M30 report's "Remaining gaps / risks": "Per-item⁴ lists (a list
+    // on the L3 body) keep the precise E118 denial — … the M27→M28→M30
+    // precedent suggests one level per mechanism milestone" — the quad
+    // zone of the E118 discipline lifts. The acceptance line this test
+    // pins: a For on the L3 body compiles, the L4 list mounts per
+    // inner-inner item inside the cube replay (the L4 reconcile addresses
+    // the CUBE ITEM fragment's own list table — one outer index, one inner
+    // index, one cube index, one inner-inner-inner index), and dispatch
+    // rides index-QUAD-addressed fire fns.
+    let src = r#"import { For } from "solid-js";
+
+export function Quad() {
+  const [groups, setGroups] = createSignal([[[["alpha", "beta"]]]]);
+  const [picked, setPicked] = createSignal("");
+  return (
+    <For each={groups()} key={(g) => g.length}>
+      {(g) => (
+        <ul>
+          <For each={g} key={(s) => s.length}>
+            {(s) => (
+              <li>
+                <For each={s} key={(t) => t.length}>
+                  {(t) => (
+                    <div>
+                      <For each={t} key={(n) => n}>
+                        {(n) => <span onClick={() => setPicked(n)}>{n}</span>}
+                      </For>
+                    </div>
+                  )}
+                </For>
+              </li>
+            )}
+          </For>
+        </ul>
+      )}
+    </For>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "for-event-quad.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect(
+            "codegen: an event inside a list on the L3 body compiles — the per-item⁴ \
+                 zone of the E118 discipline lifts with the M30 mechanism one level deeper",
+        )
+        .text;
+    // The L4 reconcile rides the CUBE apply — the fan-out rides the cube
+    // replay (one outer index, one inner index, one cube index, one
+    // inner-inner-inner index), the M30 single-mechanism discipline one
+    // level deeper.
+    let cube_apply = text
+        .split("fn apply_item_f")
+        .nth(3)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the cube per-item apply fn is emitted")
+        .to_string();
+    assert!(
+        cube_apply.contains("reconcile_item_f"),
+        "the L4 list reconciles inside the cube replay: {cube_apply}"
+    );
+    // The L4 reconcile addresses the CUBE ITEM fragment's own list table
+    // (the per-item⁴ state): keyed plan, list_insert with the L4 body
+    // template, and the attach per fresh inner-inner-inner item. The quad
+    // trio precedes the L3 reconcile in emission order (the quad fns join
+    // the free-fn set first), so nth(1) is the L4 reconcile.
+    let quad = text
+        .split("fn reconcile_item_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the quad reconcile fn is emitted")
+        .to_string();
+    assert!(
+        quad.contains("list_insert("),
+        "the L4 list mounts on the cube item fragment's table: {quad}"
+    );
+    assert!(
+        quad.contains(".attach("),
+        "the L4 handler attaches per fresh inner-inner-inner item: {quad}"
+    );
+    assert!(
+        quad.contains("cube_item"),
+        "the L4 reconcile carries the cube item (the per-item⁴ surface): {quad}"
+    );
+    // Dispatch rides the index-QUAD-addressed fire fn: one outer index, one
+    // inner index, one cube index, one inner-inner-inner index
+    // (prettyplease puts each param on its own line).
+    assert!(
+        text.contains("pub fn fire_f")
+            && text.contains("outer_index: usize,")
+            && text.contains("inner_index: usize,")
+            && text.contains("cube_index: usize,"),
+        "the L4 fire fn stays index-quad-addressed: {text}"
+    );
+}
