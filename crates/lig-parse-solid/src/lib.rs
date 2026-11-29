@@ -508,6 +508,12 @@ enum ItemSurface {
     /// inner-inner item inside the cube replay. Its own branch legs and
     /// nested Fors get `Deep` (the boundary moves, it does not disappear).
     TriplyNestedBody,
+    /// The body of a For hanging DIRECTLY on a TRIPLY-NESTED list body
+    /// (M37, per-item⁵): its own events admit — the L5 list mounts per
+    /// inner-inner-inner item inside the quad replay. Its own branch legs
+    /// and nested Fors get `Deep` (the boundary moves, it does not
+    /// disappear).
+    QuadruplyNestedBody,
     Deep,
 }
 
@@ -1696,6 +1702,7 @@ impl ComponentLowering<'_, '_> {
                 | ItemSurface::NestedBody
                 | ItemSurface::DoublyNestedBody
                 | ItemSurface::TriplyNestedBody
+                | ItemSurface::QuadruplyNestedBody
         );
         let (dynamics, children) = {
             let f = &self.module.fragments[frag.get() as usize];
@@ -1722,14 +1729,14 @@ impl ComponentLowering<'_, '_> {
                 | DynamicKind::Component(_) => None,
                 DynamicKind::Event { .. } => (in_list_item && !owner_direct).then(|| {
                     "event handlers beyond the composed list item body, its direct \
-                         branch legs, and triply-nested list bodies are not admitted — \
+                         branch legs, and quadruply-nested list bodies are not admitted — \
                          per-item dispatch covers the body's own handler, the legs' own \
                          handlers (the M27 per-item × per-mount lift), and the nested \
                          list bodies' own handlers (the M28 per-item × per-item lift, \
-                         the M30 per-item³ lift, and the M36 per-item⁴ lift); the \
-                         legs' subtrees, the nested bodies' own branches, and \
-                         quadruply-nested lists keep the denial (the LIG-E118 \
-                         discipline)"
+                         the M30 per-item³ lift, the M36 per-item⁴ lift, and the M37 \
+                         per-item⁵ lift); the legs' subtrees, the nested bodies' own \
+                         branches, and quintuply-nested lists keep the denial (the \
+                         LIG-E118 discipline)"
                         .to_string()
                 }),
                 DynamicKind::Slot { .. } => (in_list_item && !owner_direct).then(|| {
@@ -1781,6 +1788,7 @@ impl ComponentLowering<'_, '_> {
                             | ItemSurface::NestedBody
                             | ItemSurface::DoublyNestedBody
                             | ItemSurface::TriplyNestedBody
+                            | ItemSurface::QuadruplyNestedBody
                             | ItemSurface::Deep => ItemSurface::Deep,
                         };
                         structural.push((i.then, leg_surface));
@@ -1798,16 +1806,20 @@ impl ComponentLowering<'_, '_> {
                         // inside the inner replay). M36: the body of a For
                         // hanging DIRECTLY on a DOUBLY-NESTED body admits its
                         // own events too (per-item⁴ — the L4 list mounts per
-                        // cube item inside the cube replay); a triply-nested
-                        // body's own nested Fors stay `Deep` (the boundary
-                        // moves, it does not disappear).
+                        // cube item inside the cube replay). M37: the body of
+                        // a For hanging DIRECTLY on a TRIPLY-NESTED body
+                        // admits its own events too (per-item⁵ — the L5 list
+                        // mounts per quad item inside the quad replay); a
+                        // quadruply-nested body's own nested Fors stay `Deep`
+                        // (the boundary moves, it does not disappear).
                         let body_surface = match surface {
                             ItemSurface::Outside => ItemSurface::Body,
                             ItemSurface::Body => ItemSurface::NestedBody,
                             ItemSurface::NestedBody => ItemSurface::DoublyNestedBody,
                             ItemSurface::DoublyNestedBody => ItemSurface::TriplyNestedBody,
+                            ItemSurface::TriplyNestedBody => ItemSurface::QuadruplyNestedBody,
                             ItemSurface::Leg
-                            | ItemSurface::TriplyNestedBody
+                            | ItemSurface::QuadruplyNestedBody
                             | ItemSurface::Deep => ItemSurface::Deep,
                         };
                         structural.push((fo.body, body_surface));
