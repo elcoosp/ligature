@@ -117,6 +117,12 @@ pub struct Fragment {
     lists: Vec<Option<ListSlot>>,
     slots: Vec<Option<SlotInstance>>,
     handlers: Vec<(NodeId, EventKind, HandlerId)>,
+    /// Forwarded event records (the branch-fill record channel, ADR-0054):
+    /// handlers attached per branch mount whose ids belong to a FOREIGN
+    /// component's reaction set — dispatch resolves through
+    /// [`Fragment::forward`] and the driver calls the owning unit's fire fn;
+    /// this fragment's own schedule never sees the foreign id.
+    forwarded: Vec<(NodeId, EventKind, HandlerId)>,
     /// Dirty reaction bits (the scheduler's storage, §7.2).
     pub dirty: DirtySet,
     seq: u32,
@@ -144,6 +150,7 @@ impl Fragment {
             lists: Vec::new(),
             slots: Vec::new(),
             handlers: Vec::new(),
+            forwarded: Vec::new(),
             dirty: DirtySet::new(),
             seq,
         };
@@ -677,6 +684,53 @@ impl Fragment {
         host.attach(node, ev, handler, delegate);
     }
 
+    /// Attach a forwarded event record on this fragment's own hole (the
+    /// branch-fill record channel, ADR-0054): the handler id belongs to a
+    /// FOREIGN component's reaction set — the parent that authored the fill —
+    /// so dispatch never marks this fragment's dirty set. The driver resolves
+    /// the record through [`Fragment::forward`] and calls the owning unit's
+    /// dispatch glue (`fire_N`), whose checked flush runs the parent's
+    /// reaction arm. The host sees the same `attach` commit every handler
+    /// makes; the record rides the per-mount fragment, so a branch flip's
+    /// teardown drops it with the fill and a remount re-attaches.
+    ///
+    /// Idempotent per `(node, event)` — the fill callback re-runs on every
+    /// value tick without a remount, and a re-delivery must not duplicate the
+    /// host commit. Returns whether the record was newly attached (the
+    /// [`Fragment::mount_slot`] bool convention).
+    pub fn attach_forward(
+        &mut self,
+        host: &mut dyn Host,
+        hole_index: usize,
+        ev: EventKind,
+        handler: HandlerId,
+        delegate: bool,
+    ) -> bool {
+        let node = self.hole(hole_index);
+        if self
+            .forwarded
+            .iter()
+            .any(|(n, e, _)| *n == node && *e == ev)
+        {
+            return false;
+        }
+        self.forwarded.push((node, ev, handler));
+        host.attach(node, ev, handler, delegate);
+        true
+    }
+
+    /// Resolve a forwarded record (the dispatch driver's path, ADR-0054):
+    /// the foreign reaction id the node's event routes to, or `None` — the
+    /// driver then calls the owning unit's `fire_{id}` glue, which marks the
+    /// parent's reaction bit and flushes through the checked front.
+    #[must_use]
+    pub fn forward(&self, node: NodeId, ev: EventKind) -> Option<HandlerId> {
+        self.forwarded
+            .iter()
+            .find(|(n, e, _)| *n == node && *e == ev)
+            .map(|(_, _, h)| *h)
+    }
+
     /// The anchor node of a branch/list slot (host tests, slot wiring).
     #[must_use]
     pub fn branch_anchor(&self, index: usize) -> Option<NodeId> {
@@ -953,6 +1007,43 @@ mod tests {
         assert_eq!(ev.current_target_value.as_deref(), Some("3"));
         let ev = ev.key("Enter");
         assert_eq!(ev.key.as_deref(), Some("Enter"));
+    }
+
+    #[test]
+    fn forwarded_records_resolve_without_marking_own_schedule() {
+        // The branch-fill record channel (ADR-0054): a forwarded record
+        // carries a FOREIGN reaction id — the driver resolves it through
+        // `forward` and calls the owning unit's fire fn; the recording
+        // fragment's own dispatch never marks its schedule, and the attach
+        // is idempotent per (node, event).
+        let mut h = RecHost::default();
+        let mut f = Fragment::new(&mut h, item_tpl(), ITEM_HOLES, &[]);
+        let node = f.hole(0);
+        assert!(
+            f.attach_forward(&mut h, 0, EventKind::Click, HandlerId(9), true),
+            "the first attach commits"
+        );
+        assert_eq!(h.attaches.len(), 1, "one host attach commit");
+        assert!(
+            !f.attach_forward(&mut h, 0, EventKind::Click, HandlerId(9), true),
+            "a re-delivery is idempotent"
+        );
+        assert_eq!(h.attaches.len(), 1, "no duplicate host commit");
+        assert_eq!(
+            f.forward(node, EventKind::Click),
+            Some(HandlerId(9)),
+            "the driver resolves the foreign reaction id"
+        );
+        assert_eq!(
+            f.forward(node, EventKind::Input),
+            None,
+            "a different event kind does not resolve"
+        );
+        assert!(
+            !f.dispatch(node, EventKind::Click),
+            "the forwarded record never marks this fragment's own schedule"
+        );
+        assert!(!f.dirty.get(9), "no local bit was set");
     }
 
     #[test]
