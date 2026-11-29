@@ -2426,3 +2426,125 @@ export function Hexa() {
         "the L6 fire fn stays index-hexa-addressed: {text}"
     );
 }
+
+#[test]
+fn for_event_hepta_nested_list_compiles_per_item_hepta() {
+    // The M38 report's "Remaining gaps / risks": "Per-item⁷ lists (a list
+    // on the L6 body) keep the precise E118 denial — the next level keeps
+    // the one-level-per-milestone recipe (carried, unchanged)" — the hepta
+    // zone of the E118 discipline lifts. The acceptance line this test
+    // pins: a For on the L6 body compiles, the L7 list mounts per
+    // inner-inner-inner-inner-inner item inside the hexa replay (the L7
+    // reconcile addresses the HEXA ITEM fragment's own list table — one
+    // outer index, one inner index, one cube index, one quad index, one
+    // penta index, one hexa index, one
+    // inner-inner-inner-inner-inner-inner index), and dispatch rides
+    // index-HEPTA-addressed fire fns.
+    let src = r#"import { For } from "solid-js";
+
+export function Hepta() {
+  const [groups, setGroups] = createSignal([[[[[[["alpha", "beta"]]]]]]]);
+  const [picked, setPicked] = createSignal("");
+  return (
+    <For each={groups()} key={(g) => g.length}>
+      {(g) => (
+        <ul>
+          <For each={g} key={(s) => s.length}>
+            {(s) => (
+              <li>
+                <For each={s} key={(t) => t.length}>
+                  {(t) => (
+                    <div>
+                      <For each={t} key={(u) => u.length}>
+                        {(u) => (
+                          <p>
+                            <For each={u} key={(v) => v.length}>
+                              {(v) => (
+                                <section>
+                                  <For each={v} key={(n) => n.length}>
+                                    {(n) => (
+                                      <span>
+                                        <For each={n} key={(w) => w}>
+                                          {(w) => <b onClick={() => setPicked(w)}>{w}</b>}
+                                        </For>
+                                      </span>
+                                    )}
+                                  </For>
+                                </section>
+                              )}
+                            </For>
+                          </p>
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </For>
+              </li>
+            )}
+          </For>
+        </ul>
+      )}
+    </For>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "for-event-hepta.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect(
+            "codegen: an event inside a list on the L6 body compiles — the per-item⁷ \
+                 zone of the E118 discipline lifts with the M38 mechanism one level deeper",
+        )
+        .text;
+    // The L7 reconcile rides the HEXA apply — the fan-out rides the hexa
+    // replay (one outer index, one inner index, one cube index, one quad
+    // index, one penta index, one hexa index, one
+    // inner-inner-inner-inner-inner-inner index), the M38 single-mechanism
+    // discipline one list deeper.
+    let hexa_apply = text
+        .split("fn apply_item_f")
+        .nth(6)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the hexa per-item apply fn is emitted")
+        .to_string();
+    assert!(
+        hexa_apply.contains("reconcile_item_f"),
+        "the L7 list reconciles inside the hexa replay: {hexa_apply}"
+    );
+    // The L7 reconcile addresses the HEXA ITEM fragment's own list table
+    // (the per-item⁷ state): keyed plan, list_insert with the L7 body
+    // template, and the attach per fresh inner-inner-inner-inner-inner
+    // item. The hepta trio precedes the L6 reconcile in emission order (the
+    // hepta fns join the free-fn set first), so nth(1) is the L7 reconcile.
+    let hepta = text
+        .split("fn reconcile_item_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the hepta reconcile fn is emitted")
+        .to_string();
+    assert!(
+        hepta.contains("list_insert("),
+        "the L7 list mounts on the hexa item fragment's table: {hepta}"
+    );
+    assert!(
+        hepta.contains(".attach("),
+        "the L7 handler attaches per fresh inner-inner-inner-inner-inner-inner item: {hepta}"
+    );
+    assert!(
+        hepta.contains("hexa_item"),
+        "the L7 reconcile carries the hexa item (the per-item⁷ surface): {hepta}"
+    );
+    // Dispatch rides the index-HEPTA-addressed fire fn: one outer index,
+    // one inner index, one cube index, one quad index, one penta index,
+    // one hexa index, one inner-inner-inner-inner-inner-inner index
+    // (prettyplease puts each param on its own line).
+    assert!(
+        text.contains("pub fn fire_f")
+            && text.contains("outer_index: usize,")
+            && text.contains("inner_index: usize,")
+            && text.contains("cube_index: usize,")
+            && text.contains("quad_index: usize,")
+            && text.contains("penta_index: usize,")
+            && text.contains("hexa_index: usize,"),
+        "the L7 fire fn stays index-hepta-addressed: {text}"
+    );
+}
