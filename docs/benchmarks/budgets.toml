@@ -394,3 +394,12 @@ name = "codegen_for_event_hepta"
 metric = "time"
 budget = 22000.0
 note = "M39 reference median 4052.4 µs (lig budgets, release, Linux x86_64; the hepta reconcile + apply + key trio and the index-hepta fire fn ride generate_module); ≈5.4× headroom"
+
+# M40 (the event lift for branch-fill content): the branch-fill event
+# codegen workload — the record-channel attach section in the callback and
+# the parent-owned effect run arm and fire fn ride generate_module.
+[[budget]]
+name = "codegen_branch_fill_event"
+metric = "time"
+budget = 5500.0
+note = "M40 reference median 1013.05 µs (lig budgets, release, Linux x86_64; the record-channel attach section, the parent-owned effect run arm and the dispatch glue ride generate_module); ≈5.4× headroom"
