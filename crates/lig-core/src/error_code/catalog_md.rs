@@ -133,10 +133,10 @@ Render text via {expr}, or build against a web-capable host profile.
 "),
     ("LIG-E118", r#"# LIG-E118 — Event handler beyond the list item body
 
-Status: deny (M1; narrowed by M15, by M17, by M18, by M27, by M28, by M30, then by M36, then by M37, then by M38)
+Status: deny (M1; narrowed by M15, by M17, by M18, by M27, by M28, by M30, then by M36, then by M37, then by M38, then by M39)
 
 ## message
-Event handler beyond the list item body, its branch legs, and quintuply-nested list bodies
+Event handler beyond the list item body, its branch legs, and sextuply-nested list bodies
 
 ## explanation
 Per-item dispatch for events DIRECTLY on a `For`/`v-for` body is the M15
@@ -192,11 +192,19 @@ list table so the per-item-hexa state is the fragment-per-item itself, the
 L6 handler attaches per fresh inner-inner-inner-inner-inner item, and
 dispatch rides the index-HEXA-addressed fire fns: outer index, inner
 index, cube index, quad index, penta index,
-inner-inner-inner-inner-inner index). What stays denied is everything
-BEYOND that surface — events inside the legs' own branches and subtrees,
-events inside the nested bodies' own branches, and events inside
-sextuply-nested lists. The remainder needs composition the penta replay
-cannot reach (per-item⁷ and the state-reading fan-out are carried
+inner-inner-inner-inner-inner index). Since M39 the zone narrows a tenth
+time: events on the sextuply-nested bodies' DIRECT nested list bodies
+admit (per-item⁷ composition — the L7 list mounts per hexa item inside
+the hexa replay, the L7 reconcile addresses the HEXA ITEM fragment's own
+list table so the per-item-hepta state is the fragment-per-item itself,
+the L7 handler attaches per fresh inner-inner-inner-inner-inner-inner
+item, and dispatch rides the index-HEPTA-addressed fire fns: outer index,
+inner index, cube index, quad index, penta index, hexa index,
+inner-inner-inner-inner-inner-inner index). What stays denied is
+everything BEYOND that surface — events inside the legs' own branches and
+subtrees, events inside the nested bodies' own branches, and events inside
+septuply-nested lists. The remainder needs composition the hexa replay
+cannot reach (per-item⁸ and the state-reading fan-out are carried
 boundaries, not codegen flags).
 
 ## suggestion
@@ -207,7 +215,8 @@ since M28), onto a doubly-nested list body two levels down (admitted since
 M30), onto a triply-nested list body three levels down (admitted since
 M36), onto a quadruply-nested list body four levels down (admitted since
 M37), onto a quintuply-nested list body five levels down (admitted since
-M38), or extract the row into a keyed component (M13 per-item instance
+M38), onto a sextuply-nested list body six levels down (admitted since
+M39), or extract the row into a keyed component (M13 per-item instance
 identity carries the handler per item).
 "#),
     ("LIG-E401", r"# LIG-E401 — Reactive cycle at runtime
