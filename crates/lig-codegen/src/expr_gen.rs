@@ -36,6 +36,11 @@ pub struct ExprCtx {
     /// `None` everywhere pre-M30; in the cube fns' context the three scopes
     /// resolve innermost first (item → inner → outer).
     pub inner_scope: Option<(StrId, Option<StrId>)>,
+    /// The L3 list's item/index scope (M36, per-item⁴): `Local` reads of
+    /// either render as the quad fn's `cube_item`/`cube_index` params.
+    /// `None` everywhere pre-M36; in the quad fns' context the four scopes
+    /// resolve innermost first (item → cube → inner → outer).
+    pub cube_scope: Option<(StrId, Option<StrId>)>,
     /// Whether `Local(item)` reads clone per reference (handler bodies may
     /// read the item more than once; the replay's single-use shapes move).
     pub clone_item: bool,
@@ -45,6 +50,9 @@ pub struct ExprCtx {
     /// Whether `Local(inner_item)` reads clone per reference (cube handler
     /// bodies, same discipline as `clone_item`).
     pub clone_inner: bool,
+    /// Whether `Local(cube_item)` reads clone per reference (quad handler
+    /// bodies, same discipline as `clone_item`).
+    pub clone_cube: bool,
     /// The state-read discipline of the enclosing fn.
     pub state_recv: StateRecv,
 }
@@ -55,9 +63,11 @@ pub const CTX_SELF: ExprCtx = ExprCtx {
     item_scope: None,
     outer_scope: None,
     inner_scope: None,
+    cube_scope: None,
     clone_item: false,
     clone_outer: false,
     clone_inner: false,
+    clone_cube: false,
     state_recv: StateRecv::SelfField,
 };
 
@@ -155,6 +165,62 @@ fn gen_expr_value(
                     }
                 } else if index.is_some_and(|ix| ix == *name) {
                     quote!(index)
+                } else if let Some((cube, cube_ix)) = ctx.cube_scope {
+                    if *name == cube {
+                        if ctx.clone_cube {
+                            quote!(cube_item.clone())
+                        } else {
+                            quote!(cube_item)
+                        }
+                    } else if cube_ix.is_some_and(|ix| ix == *name) {
+                        quote!(cube_index)
+                    } else if let Some((inner, inner_ix)) = ctx.inner_scope {
+                        if *name == inner {
+                            if ctx.clone_inner {
+                                quote!(inner_item.clone())
+                            } else {
+                                quote!(inner_item)
+                            }
+                        } else if inner_ix.is_some_and(|ix| ix == *name) {
+                            quote!(inner_index)
+                        } else if let Some((outer, outer_ix)) = ctx.outer_scope {
+                            if *name == outer {
+                                if ctx.clone_outer {
+                                    quote!(outer_item.clone())
+                                } else {
+                                    quote!(outer_item)
+                                }
+                            } else if outer_ix.is_some_and(|ix| ix == *name) {
+                                quote!(outer_index)
+                            } else {
+                                return Err(crate::CodegenError::Unsupported(
+                                    "locals other than the item/index bindings are not admitted in list item bodies (v1)",
+                                ));
+                            }
+                        } else {
+                            return Err(crate::CodegenError::Unsupported(
+                                "locals other than the item/index bindings are not admitted in list item bodies (v1)",
+                            ));
+                        }
+                    } else if let Some((outer, outer_ix)) = ctx.outer_scope {
+                        if *name == outer {
+                            if ctx.clone_outer {
+                                quote!(outer_item.clone())
+                            } else {
+                                quote!(outer_item)
+                            }
+                        } else if outer_ix.is_some_and(|ix| ix == *name) {
+                            quote!(outer_index)
+                        } else {
+                            return Err(crate::CodegenError::Unsupported(
+                                "locals other than the item/index bindings are not admitted in list item bodies (v1)",
+                            ));
+                        }
+                    } else {
+                        return Err(crate::CodegenError::Unsupported(
+                            "locals other than the item/index bindings are not admitted in list item bodies (v1)",
+                        ));
+                    }
                 } else if let Some((inner, inner_ix)) = ctx.inner_scope {
                     if *name == inner {
                         if ctx.clone_inner {
