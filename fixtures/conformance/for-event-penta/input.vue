@@ -1,0 +1,20 @@
+<script setup lang="ts">
+import { ref } from "vue";
+
+defineOptions({ name: "Penta" });
+
+const groups = ref([[[[["alpha", "beta"]]]]]);
+const picked = ref("");
+</script>
+
+<template>
+  <ul v-for="g in groups" :key="g.length">
+    <li v-for="s in g" :key="s.length">
+      <div v-for="t in s" :key="t.length">
+        <p v-for="u in t" :key="u.length">
+          <span v-for="n in u" :key="n" @click="picked = n">{{ n }}</span>
+        </p>
+      </div>
+    </li>
+  </ul>
+</template>
