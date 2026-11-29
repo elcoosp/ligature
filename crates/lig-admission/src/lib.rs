@@ -214,10 +214,15 @@ fn admit_fragment(
             // bodies' DIRECT nested list bodies admit their own handlers as
             // well (per-item⁵: the L5 list mounts per inner-inner-inner
             // item inside the quad replay and the L5 handler attaches per
-            // fresh inner-inner-inner-inner item). The SUBTREE keeps the
+            // fresh inner-inner-inner-inner item). Since M38 the
+            // quintuply-nested bodies' DIRECT nested list bodies admit their
+            // own handlers as well (per-item⁶: the L6 list mounts per
+            // inner-inner-inner-inner item inside the penta replay and the
+            // L6 handler attaches per fresh
+            // inner-inner-inner-inner-inner item). The SUBTREE keeps the
             // fail-closed discipline: events in the legs' own branches and
             // subtrees, inside the nested bodies' own branches, and in
-            // quintuply-nested lists deny with one precise reason at the
+            // sextuply-nested lists deny with one precise reason at the
             // event's own span. Each For CHAIN is walked exactly once
             // from its top (the guard: a For hanging on a For body never
             // fires its own walk), so the admitted surface is consistent
@@ -241,14 +246,16 @@ fn admit_fragment(
 /// admit their own events too, and since M30 the nested bodies' DIRECT
 /// nested list bodies admit theirs, and since M36 the doubly-nested
 /// bodies' DIRECT nested list bodies admit theirs, and since M37 the
-/// quadruply-nested bodies' DIRECT nested list bodies admit theirs
-/// (`nested_depth` marks the For-chain level: 0 = the body, 1 = the M28
-/// nested body, 2 = the M30 doubly-nested body, 3 = the M36
-/// quadruply-nested body, 4 = the M37 quintuply-nested body — the quad
-/// replay's reach; `owner_direct && !in_leg && nested_depth <= 4` is the
-/// chain's admitted surface). Everything deeper in
+/// quadruply-nested bodies' DIRECT nested list bodies admit theirs, and
+/// since M38 the quintuply-nested bodies' DIRECT nested list bodies admit
+/// theirs (`nested_depth` marks the For-chain level: 0 = the body, 1 = the
+/// M28 nested body, 2 = the M30 doubly-nested body, 3 = the M36
+/// quadruply-nested body, 4 = the M37 quintuply-nested body, 5 = the M38
+/// sextuply-nested body — the penta replay's reach;
+/// `owner_direct && !in_leg && nested_depth <= 5` is the chain's admitted
+/// surface). Everything deeper in
 /// the item subtree — the legs' own branches, the nested bodies' own
-/// branches, quintuply-nested lists, slot fallbacks — denies with `LIG-E118` at
+/// branches, sextuply-nested lists, slot fallbacks — denies with `LIG-E118` at
 /// its own span. `seen` dedups shared sub-fragments.
 fn walk_item_body_events(
     module: &ViewModule,
@@ -268,17 +275,17 @@ fn walk_item_body_events(
     for d in &frag.dynamics {
         match &d.kind {
             DynamicKind::Event { .. } => {
-                if !(owner_direct && (in_leg || nested_depth <= 4)) {
+                if !(owner_direct && (in_leg || nested_depth <= 5)) {
                     let (start, end) = d.span;
                     let mut diag = LigDiagnostic::error(
                         "LIG-E118",
                         "event handlers beyond the list item body, its branch legs, and \
-                         quadruply-nested list bodies are not admitted",
+                         quintuply-nested list bodies are not admitted",
                         lig_core::span::Span::new(start, end),
                     );
                     diag.help = Some(
                         "per-item dispatch covers the body, its legs, and nested lists \
-                         four levels deep; deeper shapes deny — hoist the handler or \
+                         five levels deep; deeper shapes deny — hoist the handler or \
                          extract a keyed component"
                             .into(),
                     );
@@ -300,16 +307,18 @@ fn walk_item_body_events(
                 }
             }
             DynamicKind::For(fo) => {
-                // M28/M30/M36/M37: a nested list admits its OWN events along
-                // the chain (per-item × per-item — the inner reconcile
+                // M28/M30/M36/M37/M38: a nested list admits its OWN events
+                // along the chain (per-item × per-item — the inner reconcile
                 // addresses the item fragment's own list table; per-item³ —
                 // the L3 reconcile addresses the inner item fragment's own
                 // table; per-item⁴ — the L4 reconcile addresses the cube
                 // item fragment's own table; per-item⁵ — the L5 reconcile
-                // addresses the quad item fragment's own table); everything
-                // deeper (quintuply-nested lists) stays denied, and a For on
-                // a leg or fallback carries no chain surface of its own.
-                let chain_direct = owner_direct && !in_leg && nested_depth <= 4;
+                // addresses the quad item fragment's own table; per-item⁶ —
+                // the L6 reconcile addresses the penta item fragment's own
+                // table); everything deeper (sextuply-nested lists) stays
+                // denied, and a For on a leg or fallback carries no chain
+                // surface of its own.
+                let chain_direct = owner_direct && !in_leg && nested_depth <= 5;
                 walk_item_body_events(
                     module,
                     fo.body,
@@ -587,11 +596,29 @@ mod tests {
     }
 
     #[test]
-    fn for_handler_in_sextuply_nested_list_is_e118() {
-        // M37 boundary: the lift is one level again — a list on the
-        // QUINTUPLY-NESTED (L5) body keeps the denial. The boundary moves,
-        // it does not disappear.
+    fn for_handler_in_sextuply_nested_list_admits() {
+        // M38 (per-item⁶): a For inside the QUINTUPLY-NESTED (L5) body admits
+        // its own item events — the depth lineage's next level lifts. The
+        // plan line this test pins (docs/m37/REPORT.md, "Remaining gaps /
+        // risks"): "Per-item⁶ lists (a list on the L5 body) keep the precise
+        // E118 denial — the next level keeps the one-level-per-milestone
+        // recipe (carried, unchanged)" — one level per milestone is exactly
+        // this lift: the L6 list mounts per inner-inner-inner-inner item
+        // inside the penta replay, the L6 handler attaching per fresh
+        // inner-inner-inner-inner-inner item.
         let src = "import { For } from \"solid-js\";\nexport function A() {\n  const [groups, setGroups] = createSignal([[[[[[1]]]]]]);\n  return (\n    <For each={groups()}>\n      {(g) => (\n        <For each={g}>\n          {(s) => (\n            <For each={s}>\n              {(t) => (\n                <For each={t}>\n                  {(u) => (\n                    <For each={u}>\n                      {(v) => (\n                        <For each={v}>\n                          {(n) => <li onClick={() => setGroups([[[[[[n]]]]]])}>{n}</li>}\n                        </For>\n                      )}\n                    </For>\n                  )}\n                </For>\n              )}\n            </For>\n          )}\n        </For>\n      )}\n    </For>\n  );\n}\n";
+        let m = lower(src);
+        let r = admit(&m, Profile::Layout);
+        assert!(r.is_admitted(), "{r:?}");
+        assert!(r.denies().next().is_none(), "{r:?}");
+    }
+
+    #[test]
+    fn for_handler_in_septuply_nested_list_is_e118() {
+        // M38 boundary: the lift is one level again — a list on the
+        // SEXTUPLY-NESTED (L6) body keeps the denial. The boundary moves,
+        // it does not disappear.
+        let src = "import { For } from \"solid-js\";\nexport function A() {\n  const [groups, setGroups] = createSignal([[[[[[[1]]]]]]]);\n  return (\n    <For each={groups()}>\n      {(g) => (\n        <For each={g}>\n          {(s) => (\n            <For each={s}>\n              {(t) => (\n                <For each={t}>\n                  {(u) => (\n                    <For each={u}>\n                      {(v) => (\n                        <For each={v}>\n                          {(w) => (\n                            <For each={w}>\n                              {(n) => <li onClick={() => setGroups([[[[[[[n]]]]]]])}>{n}</li>}\n                            </For>\n                          )}\n                        </For>\n                      )}\n                    </For>\n                  )}\n                </For>\n              )}\n            </For>\n          )}\n        </For>\n      )}\n    </For>\n  );\n}\n";
         let m = lower(src);
         let r = admit(&m, Profile::Layout);
         assert!(!r.is_admitted(), "{r:?}");
