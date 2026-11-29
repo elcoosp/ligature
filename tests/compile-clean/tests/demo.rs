@@ -6,10 +6,10 @@ use compile_clean::{
     branch_fill_attr, branch_fill_child, branch_fill_class, branch_fill_reactive,
     branch_fill_style, branch_fill_whole_style, component_use, counter, dynamic_style,
     effect_multi, event_object, for_composed_content, for_event, for_event_composed,
-    for_event_cube, for_event_item_branch, for_event_nested, for_event_quad, for_keyed, for_list,
-    list_component, list_slot, per_mount_fill_ref, per_mount_nested_fill_ref, show_else,
-    slots_branch_component, slots_branch_outlet, slots_component, slots_dynamic, slots_named,
-    slots_nested, slots_structural, template_ref, v_model,
+    for_event_cube, for_event_item_branch, for_event_nested, for_event_penta, for_event_quad,
+    for_keyed, for_list, list_component, list_slot, per_mount_fill_ref, per_mount_nested_fill_ref,
+    show_else, slots_branch_component, slots_branch_outlet, slots_component, slots_dynamic,
+    slots_named, slots_nested, slots_structural, template_ref, v_model,
 };
 use lig_runtime::{EvData, SlotOrigin, key_hash};
 use mock_host::{Commit, MockHost};
@@ -2442,5 +2442,178 @@ fn quad_list_events_mount_and_dispatch_per_item_quad() {
     assert_eq!(
         app.picked, "again",
         "the fresh item's handler dispatches the live quad"
+    );
+}
+
+/// The M37 demo: per-item⁵ list events — the depth lineage's next level.
+/// The plan line this test pins (docs/m36/REPORT.md, "Remaining gaps /
+/// risks"): "Per-item⁵ lists (a list on the L4 body) keep the precise E118
+/// denial — the next level keeps the one-level-per-milestone recipe
+/// (carried, unchanged)" — one level per milestone is exactly this lift.
+#[test]
+fn penta_list_events_mount_and_dispatch_per_item_penta() {
+    let mut h = MockHost::new();
+    let mut app = for_event_penta::generated::Penta::build(
+        &mut h,
+        for_event_penta::generated::PentaProps::default(),
+    );
+    // One group [[[[alpha, beta]]]]; the outer item (the ul body fragment)
+    // carries the inner table, each inner item (the li fragment) carries its
+    // own L3 table, each cube item (the div fragment) carries its own L4
+    // table, each quad item (the p fragment) carries its own L5 table, and
+    // the spans carry their binds applied.
+    let outer = app.frag.list_item(0, 0).expect("the outer item mounted");
+    assert_eq!(
+        outer.list_len(0),
+        1,
+        "the group's single inner list mounted on the item's own table"
+    );
+    let li = outer.list_item(0, 0).expect("the li item mounted");
+    assert_eq!(
+        li.list_len(0),
+        1,
+        "the li's single cube list mounted on the li fragment's own table"
+    );
+    let div = li.list_item(0, 0).expect("the div item mounted");
+    assert_eq!(
+        div.list_len(0),
+        1,
+        "the div's single quad list mounted on the div fragment's own table"
+    );
+    let p = div.list_item(0, 0).expect("the p item mounted");
+    assert_eq!(
+        p.list_len(0),
+        2,
+        "alpha/beta mounted on the p fragment's own table"
+    );
+    let beta = p.list_item(0, 1).expect("the second span mounted");
+    assert_eq!(h.text_of(beta.hole(1)), Some("beta"), "the L5 bind applied");
+    // One attach per fresh inner-inner-inner-inner item, at the penta insert
+    // arm.
+    let attaches: Vec<_> = h
+        .commits
+        .iter()
+        .filter(|c| matches!(c, Commit::Attach { .. }))
+        .collect();
+    assert_eq!(attaches.len(), 2, "one attach per fresh span: {h:?}");
+    // Dispatch rides the index-QUINT-addressed fire fn: outer 0, inner 0,
+    // cube 0, quad 0, inner-inner-inner-inner 1.
+    app.fire_f5_d0(&mut h, 0, 0, 0, 0, 1, &EvData::new())
+        .expect("the dispatch converges");
+    assert_eq!(app.picked, "beta", "the live penta dispatched beta");
+    // A stale index at ANY level is a no-op (the sources no longer have the
+    // quint) — never a panic.
+    app.fire_f5_d0(&mut h, 3, 0, 0, 0, 0, &EvData::new())
+        .expect("the dispatch converges");
+    app.fire_f5_d0(&mut h, 0, 9, 0, 0, 0, &EvData::new())
+        .expect("the dispatch converges");
+    app.fire_f5_d0(&mut h, 0, 0, 9, 0, 0, &EvData::new())
+        .expect("the dispatch converges");
+    app.fire_f5_d0(&mut h, 0, 0, 0, 9, 0, &EvData::new())
+        .expect("the dispatch converges");
+    app.fire_f5_d0(&mut h, 0, 0, 0, 0, 9, &EvData::new())
+        .expect("the dispatch converges");
+    assert_eq!(app.picked, "beta", "stale quints are no-ops, not panics");
+    // A fresh outer item mounts its own inner list, its li, the li's L3
+    // list, the div's L4 list, and the p's L5 list with its own attach —
+    // the replay fans out over every live item.
+    app.set_groups(vec![
+        vec![vec![vec![vec!["alpha".into(), "beta".into()]]]],
+        vec![vec![vec![vec!["gamma".into()]]]],
+    ]);
+    lig_runtime::flush(&mut app, &mut h);
+    let second_len = {
+        let second = app
+            .frag
+            .list_item(0, 1)
+            .expect("the fresh outer item mounted");
+        let second_li = second.list_item(0, 0).expect("the fresh li mounted");
+        let second_div = second_li.list_item(0, 0).expect("the fresh div mounted");
+        let second_p = second_div.list_item(0, 0).expect("the fresh p mounted");
+        let len = second_p.list_len(0);
+        assert_eq!(len, 1, "gamma mounted on the fresh p's own table");
+        len
+    };
+    assert_eq!(second_len, 1, "the fresh p's own table carries gamma");
+    app.fire_f5_d0(&mut h, 1, 0, 0, 0, 0, &EvData::new())
+        .expect("the dispatch converges");
+    assert_eq!(app.picked, "gamma", "the fresh penta dispatches");
+    // A keyed diff at the L5 level repositions the SAME fragments: the first
+    // group's p reorders its spans without a rebuild.
+    let beta_node = app
+        .frag
+        .list_item(0, 0)
+        .and_then(|f| f.list_item(0, 0))
+        .and_then(|f| f.list_item(0, 0))
+        .and_then(|f| f.list_item(0, 0))
+        .and_then(|f| f.list_item(0, 1))
+        .map(|f| f.hole(1))
+        .expect("beta's node");
+    app.set_groups(vec![
+        vec![vec![vec![vec!["beta".into(), "alpha".into()]]]],
+        vec![vec![vec![vec!["gamma".into()]]]],
+    ]);
+    lig_runtime::flush(&mut app, &mut h);
+    let moved = app
+        .frag
+        .list_item(0, 0)
+        .and_then(|f| f.list_item(0, 0))
+        .and_then(|f| f.list_item(0, 0))
+        .and_then(|f| f.list_item(0, 0))
+        .and_then(|f| f.list_item(0, 0))
+        .map(|f| f.hole(1))
+        .expect("the moved span's fragment");
+    assert_eq!(
+        moved, beta_node,
+        "the keyed L5 move repositions the same fragment"
+    );
+    assert_eq!(
+        app.frag
+            .list_item(0, 0)
+            .and_then(|f| f.list_item(0, 0))
+            .and_then(|f| f.list_item(0, 0))
+            .and_then(|f| f.list_item(0, 0))
+            .and_then(|f| f.list_item(0, 0))
+            .map(|f| h.text_of(f.hole(1))),
+        Some(Some("beta")),
+        "beta now sits at index 0 with its text"
+    );
+    // Removing the outer item disposes its inner tables with it (the item
+    // teardown is recursive — every level goes with its item).
+    app.set_groups(vec![]);
+    lig_runtime::flush(&mut app, &mut h);
+    assert_eq!(app.frag.list_len(0), 0, "both outer items removed");
+    // A fresh outer item re-mounts every level and re-attaches exactly once
+    // — never the disposed nodes.
+    let before = h
+        .commits
+        .iter()
+        .filter(|c| matches!(c, Commit::Attach { .. }))
+        .count();
+    app.set_groups(vec![vec![vec![vec![vec!["again".into()]]]]]);
+    lig_runtime::flush(&mut app, &mut h);
+    let fresh = app
+        .frag
+        .list_item(0, 0)
+        .and_then(|f| f.list_item(0, 0))
+        .and_then(|f| f.list_item(0, 0))
+        .and_then(|f| f.list_item(0, 0))
+        .expect("the fresh p mounted");
+    assert_eq!(fresh.list_len(0), 1, "the fresh L5 list mounted");
+    let after = h
+        .commits
+        .iter()
+        .filter(|c| matches!(c, Commit::Attach { .. }))
+        .count();
+    assert_eq!(
+        after,
+        before + 1,
+        "the fresh inner-inner-inner-inner item attached exactly once"
+    );
+    app.fire_f5_d0(&mut h, 0, 0, 0, 0, 0, &EvData::new())
+        .expect("the dispatch converges");
+    assert_eq!(
+        app.picked, "again",
+        "the fresh item's handler dispatches the live penta"
     );
 }
