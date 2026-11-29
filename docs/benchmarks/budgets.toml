@@ -374,3 +374,13 @@ name = "codegen_for_event_penta"
 metric = "time"
 budget = 26000.0
 note = "M37 reference median 5014.3 µs (codegen/for-event-penta bench, release, Linux x86_64; the penta reconcile + apply + key trio and the index-quint fire fn ride generate_module); ≈5.2× headroom"
+
+# Codegen over the hexa-list surface (M38): the per-item⁶ mount — the L6
+# reconcile called from the penta replay, the L6 keyed plan on the penta item
+# fragment's own list table, and the index-hexa fire fns ride
+# generate_module.
+[[budget]]
+name = "codegen_for_event_hexa"
+metric = "time"
+budget = 18000.0
+note = "M38 reference median 3295 µs (lig budgets, release, Linux x86_64; the hexa reconcile + apply + key trio and the index-hexa fire fn ride generate_module); ≈5.5× headroom"
