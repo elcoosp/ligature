@@ -133,10 +133,10 @@ Render text via {expr}, or build against a web-capable host profile.
 "),
     ("LIG-E118", r#"# LIG-E118 — Event handler beyond the list item body
 
-Status: deny (M1; narrowed by M15, by M17, by M18, by M27, by M28, by M30, then by M36)
+Status: deny (M1; narrowed by M15, by M17, by M18, by M27, by M28, by M30, then by M36, then by M37)
 
 ## message
-Event handler beyond the list item body, its branch legs, and triply-nested list bodies
+Event handler beyond the list item body, its branch legs, and quadruply-nested list bodies
 
 ## explanation
 Per-item dispatch for events DIRECTLY on a `For`/`v-for` body is the M15
@@ -177,7 +177,14 @@ L4 reconcile addresses the CUBE ITEM fragment's own list table so the
 per-item-quad state is the fragment-per-item itself, the L4 handler
 attaches per fresh inner-inner-inner item, and dispatch rides the
 index-QUAD-addressed fire fns: outer index, inner index, cube index,
-inner-inner-inner index).
+inner-inner-inner index). Since M37 the zone narrows an eighth time: events
+on the quadruply-nested bodies' DIRECT nested list bodies admit (per-item⁵
+composition — the L5 list mounts per quad item inside the quad replay, the
+L5 reconcile addresses the QUAD ITEM fragment's own list table so the
+per-item-penta state is the fragment-per-item itself, the L5 handler
+attaches per fresh inner-inner-inner-inner item, and dispatch rides the
+index-QUINT-addressed fire fns: outer index, inner index, cube index, quad
+index, inner-inner-inner-inner index).
 
 ## suggestion
 Hoist the handler to the list body level (direct, branch-composed, or
@@ -185,7 +192,8 @@ content-composed — all admit), onto a direct branch leg of the item body
 (admitted since M27), onto a nested list body one level down (admitted
 since M28), onto a doubly-nested list body two levels down (admitted since
 M30), onto a triply-nested list body three levels down (admitted since
-M36), or extract the row into a keyed component (M13 per-item instance
+M36), onto a quadruply-nested list body four levels down (admitted since
+M37), or extract the row into a keyed component (M13 per-item instance
 identity carries the handler per item).
 "#),
     ("LIG-E401", r"# LIG-E401 — Reactive cycle at runtime
