@@ -189,7 +189,7 @@ fn admit_fragment(
                     }
                 }
             }
-            // LIG-E118, M15+M17+M27+M28+M30: an event handler DIRECTLY on a
+            // LIG-E118, M15+M17+M27+M28+M30+M36: an event handler DIRECTLY on a
             // For body admits — per-item dispatch rides the keyed
             // instance machinery (M13's per-item stores, the per-item
             // replay, index-addressed fire fns), and since M17 the
@@ -206,10 +206,14 @@ fn admit_fragment(
             // nested list bodies admit their own handlers as well
             // (per-item³: the L3 list mounts per inner item inside the
             // inner replay and the L3 handler attaches per fresh
-            // inner-inner item). The SUBTREE keeps the fail-closed
+            // inner-inner item). Since M36 the doubly-nested bodies' DIRECT
+            // nested list bodies admit their own handlers as well
+            // (per-item⁴: the L4 list mounts per inner-inner item inside
+            // the cube replay and the L4 handler attaches per fresh
+            // inner-inner-inner item). The SUBTREE keeps the fail-closed
             // discipline: events in the legs' own branches and subtrees,
             // inside the nested bodies' own branches, and in
-            // triply-nested lists deny with one precise reason at the
+            // quadruply-nested lists deny with one precise reason at the
             // event's own span. Each For CHAIN is walked exactly once
             // from its top (the guard: a For hanging on a For body never
             // fires its own walk), so the admitted surface is consistent
@@ -231,12 +235,14 @@ fn admit_fragment(
 /// leg's handler attaches at the mount, so the mount arm's reach is exactly
 /// the admitted surface); since M28 the body's DIRECT nested list bodies
 /// admit their own events too, and since M30 the nested bodies' DIRECT
-/// nested list bodies admit theirs (`nested_depth` marks the For-chain
-/// level: 0 = the body, 1 = the M28 nested body, 2 = the M30 doubly-nested
-/// body — the inner replay's reach; `owner_direct && !in_leg &&
-/// nested_depth <= 2` is the chain's admitted surface). Everything deeper in
+/// nested list bodies admit theirs, and since M36 the doubly-nested
+/// bodies' DIRECT nested list bodies admit theirs (`nested_depth` marks the
+/// For-chain level: 0 = the body, 1 = the M28 nested body, 2 = the M30
+/// doubly-nested body, 3 = the M36 quadruply-nested body — the cube
+/// replay's reach; `owner_direct && !in_leg && nested_depth <= 3` is the
+/// chain's admitted surface). Everything deeper in
 /// the item subtree — the legs' own branches, the nested bodies' own
-/// branches, triply-nested lists, slot fallbacks — denies with `LIG-E118` at
+/// branches, quadruply-nested lists, slot fallbacks — denies with `LIG-E118` at
 /// its own span. `seen` dedups shared sub-fragments.
 fn walk_item_body_events(
     module: &ViewModule,
@@ -256,17 +262,17 @@ fn walk_item_body_events(
     for d in &frag.dynamics {
         match &d.kind {
             DynamicKind::Event { .. } => {
-                if !(owner_direct && (in_leg || nested_depth <= 2)) {
+                if !(owner_direct && (in_leg || nested_depth <= 3)) {
                     let (start, end) = d.span;
                     let mut diag = LigDiagnostic::error(
                         "LIG-E118",
                         "event handlers beyond the list item body, its branch legs, and \
-                         doubly-nested list bodies are not admitted",
+                         triply-nested list bodies are not admitted",
                         lig_core::span::Span::new(start, end),
                     );
                     diag.help = Some(
                         "per-item dispatch covers the body, its legs, and nested lists \
-                         two levels deep; deeper shapes deny — hoist the handler or \
+                         three levels deep; deeper shapes deny — hoist the handler or \
                          extract a keyed component"
                             .into(),
                     );
@@ -288,14 +294,15 @@ fn walk_item_body_events(
                 }
             }
             DynamicKind::For(fo) => {
-                // M28/M30: a nested list admits its OWN events along the
+                // M28/M30/M36: a nested list admits its OWN events along the
                 // chain (per-item × per-item — the inner reconcile addresses
                 // the item fragment's own list table; per-item³ — the L3
-                // reconcile addresses the inner item fragment's own table);
-                // everything deeper (triply-nested lists) stays denied, and
-                // a For on a leg or fallback carries no chain surface of
-                // its own.
-                let chain_direct = owner_direct && !in_leg && nested_depth <= 2;
+                // reconcile addresses the inner item fragment's own table;
+                // per-item⁴ — the L4 reconcile addresses the cube item
+                // fragment's own table); everything deeper
+                // (quadruply-nested lists) stays denied, and a For on a leg
+                // or fallback carries no chain surface of its own.
+                let chain_direct = owner_direct && !in_leg && nested_depth <= 3;
                 walk_item_body_events(
                     module,
                     fo.body,
@@ -537,11 +544,29 @@ mod tests {
     }
 
     #[test]
-    fn for_handler_in_triply_nested_list_is_e118() {
-        // M30 boundary: the lift is one level again — a list inside the
-        // DOUBLY-NESTED body (per-item × per-item × per-item × per-item)
-        // keeps the denial. The boundary moves, it does not disappear.
+    fn for_handler_in_quadruply_nested_list_admits() {
+        // M36 (per-item⁴): a For inside the DOUBLY-NESTED (L3) body admits
+        // its own item events — the depth lineage's next level lifts. The
+        // plan line this test pins (docs/m30/REPORT.md, "Remaining gaps /
+        // risks"): "Per-item⁴ lists (a list on the L3 body) keep the
+        // precise E118 denial — … the M27→M28→M30 precedent suggests one
+        // level per mechanism milestone" — one level per milestone is
+        // exactly this lift: the L4 list mounts per inner-inner item inside
+        // the cube replay, the L4 handler attaching per fresh
+        // inner-inner-inner item.
         let src = "import { For } from \"solid-js\";\nexport function A() {\n  const [groups, setGroups] = createSignal([[[[1]]]]);\n  return (\n    <For each={groups()}>\n      {(g) => (\n        <For each={g}>\n          {(s) => (\n            <For each={s}>\n              {(t) => (\n                <For each={t}>\n                  {(n) => <li onClick={() => setGroups([[[[n]]]])}>{n}</li>}\n                </For>\n              )}\n            </For>\n          )}\n        </For>\n      )}\n    </For>\n  );\n}\n";
+        let m = lower(src);
+        let r = admit(&m, Profile::Layout);
+        assert!(r.is_admitted(), "{r:?}");
+        assert!(r.denies().next().is_none(), "{r:?}");
+    }
+
+    #[test]
+    fn for_handler_in_quintuply_nested_list_is_e118() {
+        // M36 boundary: the lift is one level again — a list on the
+        // QUADRUPLY-NESTED (L4) body keeps the denial. The boundary moves,
+        // it does not disappear.
+        let src = "import { For } from \"solid-js\";\nexport function A() {\n  const [groups, setGroups] = createSignal([[[[[1]]]]]);\n  return (\n    <For each={groups()}>\n      {(g) => (\n        <For each={g}>\n          {(s) => (\n            <For each={s}>\n              {(t) => (\n                <For each={t}>\n                  {(u) => (\n                    <For each={u}>\n                      {(n) => <li onClick={() => setGroups([[[[[n]]]]])}>{n}</li>}\n                    </For>\n                  )}\n                </For>\n              )}\n            </For>\n          )}\n        </For>\n      )}\n    </For>\n  );\n}\n";
         let m = lower(src);
         let r = admit(&m, Profile::Layout);
         assert!(!r.is_admitted(), "{r:?}");
