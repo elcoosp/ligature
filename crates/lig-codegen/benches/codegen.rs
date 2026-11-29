@@ -282,6 +282,21 @@ fn bench_codegen_for_event_hexa(c: &mut Criterion) {
     });
 }
 
+/// Lower the hepta-list fixture once (M39: the per-item⁷ mount — the L7
+/// reconcile called from the hexa replay, the L7 keyed plan on the hexa
+/// item fragment's own list table, and the index-hepta fire fns ride
+/// generate_module).
+fn bench_codegen_for_event_hepta(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/for-event-hepta/input.solid.tsx");
+    let module = lig_parse_solid::lower_module(src, "for-event-hepta.tsx").expect("fixture lowers");
+    c.bench_function("codegen/for-event-hepta", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("for-event-hepta codegens");
+        });
+    });
+}
+
 /// Lower the reactive branch-fill fixture once (ADR-0045: the state-carrying
 /// protocol — the value-delivering prop-pass arm, the per-outlet mirrors,
 /// setter and value tick ride generate_module).
@@ -391,6 +406,7 @@ criterion_group!(
     bench_codegen_for_event_quad,
     bench_codegen_for_event_penta,
     bench_codegen_for_event_hexa,
+    bench_codegen_for_event_hepta,
     bench_codegen_branch_fill_child,
     bench_codegen_branch_fill_reactive,
     bench_codegen_branch_fill_attr,
