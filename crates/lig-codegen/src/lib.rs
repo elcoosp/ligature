@@ -9016,6 +9016,628 @@ fn emit_item_hexa_list_arm(
     Ok((free_fns, fire_fns))
 }
 
+/// The per-item nono-list arm (M42, the nonuply-nested zone of the E118
+/// discipline): one For dynamic on the OCTO body, emitted INSIDE the octo
+/// replay — the M41 arm one level deeper. The L9 list mounts per
+/// inner-inner-inner-inner-inner-inner-inner item — the nono reconcile
+/// addresses the OCTO ITEM fragment's own list table (`ensure_list` resolves
+/// the L9 For's branch anchor on the octo body's numbering; each octo item is
+/// its own `Fragment`), so the per-item-nono state is the fragment-per-item
+/// itself: one outer index, one inner index, one cube index, one quad index,
+/// one penta index, one hexa index, one hepta index, one octo index, one
+/// inner-inner-inner-inner-inner-inner-inner-inner index, no parallel store
+/// (the recursive teardown disposes the L9 table with the octo item). The L9
+/// body's own scalar binds and events admit (the binds re-apply per replay
+/// pass through the nono apply — the M41 bind discipline one level deeper;
+/// the L9 events attach ONCE per fresh
+/// inner-inner-inner-inner-inner-inner-inner-inner item at the nono insert
+/// arm, the M15 attach discipline eight levels deeper). The replay call site
+/// is ONE commit in the octo apply (`nono_commits` — the caller folds it into
+/// `apply_item_f{octo_body}`), so the replay contexts (keyed, unkeyed,
+/// composed) cannot drift — the M27/M28/M30/M36/M37/M38/M39/M41
+/// single-mechanism discipline.
+///
+/// Returns the nono free fns (the L9 reconcile/apply/key trio, module-level
+/// like the body's own apply fn) and the nono fire fns (one per L9 event
+/// dynamic — index-NON-addressed dispatch: outer index, inner index, cube
+/// index, quad index, penta index, hexa index, hepta index, octo index,
+/// inner-inner-inner-inner-inner-inner-inner-inner index).
+///
+/// # Errors
+/// Fail-closed on every shape the arm cannot address: state-reading L9
+/// sources/binds/keys (the state→per-item fan-out is the M14 boundary), L9
+/// sources other than the octo item binding (the backend lattice types
+/// the item-bound list only), a list on the L9 body (per-item¹⁰ keeps the
+/// fail-closed discipline), structural dynamics inside the L9 body, and any
+/// deeper fragment below it (the boundary moves, it does not disappear).
+fn emit_item_nono_list_arm(
+    module: &ViewModule,
+    frags: &[FragInfo],
+    prefix: &str,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+    quad_for: &lig_ir::fragment::ForIr,
+    penta_for: &lig_ir::fragment::ForIr,
+    hexa_for: &lig_ir::fragment::ForIr,
+    hepta_for: &lig_ir::fragment::ForIr,
+    octo_for: &lig_ir::fragment::ForIr,
+    nono_for: &lig_ir::fragment::ForIr,
+    outer_item_ty: &Ty,
+    inner_item_ty: &Ty,
+    cube_item_ty: &Ty,
+    quad_item_ty: &Ty,
+    penta_item_ty: &Ty,
+    hexa_item_ty: &Ty,
+    hepta_item_ty: &Ty,
+    octo_item_ty: &Ty,
+    di: usize,
+    nono_commits: &mut Vec<proc_macro2::TokenStream>,
+) -> Result<(Vec<proc_macro2::TokenStream>, Vec<proc_macro2::TokenStream>), CodegenError> {
+    if expr_reads_state(module.exprs.get(nono_for.source)) {
+        return Err(CodegenError::Unsupported(
+            "state-reading nonuply-nested-list sources need the state-to-per-item fan-out \
+             (the M14 per-item slot-bind boundary) — keep the source item-bound",
+        ));
+    }
+    if let Some(key_id) = nono_for.key
+        && expr_reads_state(module.exprs.get(key_id))
+    {
+        return Err(CodegenError::Unsupported(
+            "state-reading nonuply-nested-list keys need the state-to-per-item fan-out \
+             (the M14 per-item slot-bind boundary) — keep the key item-bound",
+        ));
+    }
+    // The L9 item type: the source reads the octo item binding directly
+    // (`each={y}`), so its element type IS the octo item's element type.
+    let nono_item_ty: Ty = match module.exprs.get(nono_for.source) {
+        lig_ir::expr::Expr::Local(l) if *l == octo_for.item => match octo_item_ty {
+            Ty::List(inner) => (**inner).clone(),
+            _ => {
+                return Err(CodegenError::Unsupported(
+                    "the nonuply-nested list source must lower to a list — the octo \
+                     item's element type carries the L9 item type",
+                ));
+            }
+        },
+        _ => {
+            return Err(CodegenError::Unsupported(
+                "the nonuply-nested list source must read the octo item binding directly \
+                 (item-bound lists only — the backend lattice types the item's element \
+                 list; state-reading sources keep the M14 boundary)",
+            ));
+        }
+    };
+    let octo_body = &module.fragments[octo_for.body.get() as usize];
+    let Some(nono_slot) = branch_slot_of_dynamic(octo_body, di as u32) else {
+        return Err(CodegenError::Unsupported(
+            "nonuply-nested dynamic carries no branch anchor slot",
+        ));
+    };
+    let Some(nono_info) = frags.iter().find(|f| f.id == nono_for.body) else {
+        return Err(CodegenError::Unsupported(
+            "nonuply-nested body missing from the component tree",
+        ));
+    };
+    let nono_body = &module.fragments[nono_for.body.get() as usize];
+    // M42: the L9 body's own nested list bodies would be the per-item¹⁰
+    // shape (denied precisely in the dynamics loop below); any OTHER
+    // fragment below the L9 body keeps the structural denial — the
+    // boundary moves, it does not disappear.
+    let nono_sublists: Vec<FragmentId> = nono_body
+        .dynamics
+        .iter()
+        .filter_map(|d| match &d.kind {
+            DynamicKind::For(f) => Some(f.body),
+            _ => None,
+        })
+        .collect();
+    if nono_body
+        .children
+        .iter()
+        .any(|c| !nono_sublists.contains(c))
+    {
+        return Err(CodegenError::Unsupported(
+            "structural content inside nonuply-nested list bodies is not admitted — \
+             per-item composition beyond the L9 body's own surface is the \
+             foundation follow-up",
+        ));
+    }
+    // Validate + compile the L9 body's OWN surface: scalar binds and events
+    // admit; ANYTHING structural keeps the fail-closed discipline — a list
+    // on the L9 body is the per-item¹⁰ boundary, the rest is the M28
+    // structural backstop.
+    let mut binds: Vec<proc_macro2::TokenStream> = Vec::new();
+    for (odi, od) in nono_body.dynamics.iter().enumerate() {
+        match &od.kind {
+            DynamicKind::Text
+            | DynamicKind::Class
+            | DynamicKind::Attr { .. }
+            | DynamicKind::StyleProp { .. }
+            | DynamicKind::Style => {
+                if expr_reads_state(module.exprs.get(od.expr)) {
+                    return Err(CodegenError::Unsupported(
+                        "state-reading binds inside nonuply-nested list bodies need the \
+                         state-to-per-item fan-out (the M14 per-item slot-bind \
+                         boundary)",
+                    ));
+                }
+                if let Some(ts) = nono_bind_commit(
+                    module, od, odi, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
+                    hepta_for, octo_for, nono_for,
+                )? {
+                    binds.push(ts);
+                }
+            }
+            DynamicKind::Event { .. } => {}
+            DynamicKind::For(_) => {
+                return Err(CodegenError::Unsupported(
+                    "a list on the nonuply-nested body (per-item¹⁰) keeps the \
+                     fail-closed discipline — the boundary moves, it does not disappear",
+                ));
+            }
+            DynamicKind::If(_)
+            | DynamicKind::Component(_)
+            | DynamicKind::Slot { .. }
+            | DynamicKind::Html
+            | DynamicKind::Ref
+            | DynamicKind::Children
+            | DynamicKind::PropPass { .. } => {
+                return Err(CodegenError::Unsupported(
+                    "structural dynamics inside nonuply-nested list bodies are not \
+                     admitted — per-item composition beyond the L9 body's own surface \
+                     keeps the fail-closed discipline",
+                ));
+            }
+        }
+    }
+    let nono_tpl = tpl_ident(prefix, nono_info.template_id);
+    let nono_holes = hole_ident(prefix, nono_info.id.get() as usize);
+    let nono_branches = branch_ident(prefix, nono_info.id.get() as usize);
+    let outer_ty_lit: syn::Type = syn::parse_str(&ty_name(outer_item_ty)).expect("valid item type");
+    let inner_ty_lit: syn::Type = syn::parse_str(&ty_name(inner_item_ty)).expect("valid item type");
+    let cube_ty_lit: syn::Type = syn::parse_str(&ty_name(cube_item_ty)).expect("valid item type");
+    let quad_ty_lit: syn::Type = syn::parse_str(&ty_name(quad_item_ty)).expect("valid item type");
+    let penta_ty_lit: syn::Type = syn::parse_str(&ty_name(penta_item_ty)).expect("valid item type");
+    let hexa_ty_lit: syn::Type = syn::parse_str(&ty_name(hexa_item_ty)).expect("valid item type");
+    let hepta_ty_lit: syn::Type = syn::parse_str(&ty_name(hepta_item_ty)).expect("valid item type");
+    let octo_ty_lit: syn::Type = syn::parse_str(&ty_name(octo_item_ty)).expect("valid item type");
+    let nono_ty_lit: syn::Type = syn::parse_str(&ty_name(&nono_item_ty)).expect("valid item type");
+    let apply_nono = syn::Ident::new(
+        &format!("apply_item_f{}", nono_for.body.get()),
+        Span::call_site(),
+    );
+    let reconcile_nono = syn::Ident::new(
+        &format!("reconcile_item_f{}", nono_for.body.get()),
+        Span::call_site(),
+    );
+    let key_nono = syn::Ident::new(
+        &format!("key_of_f{}", nono_for.body.get()),
+        Span::call_site(),
+    );
+    let nono_src = gen_nono_item_expr(
+        module,
+        nono_for.source,
+        outer_for,
+        inner_for,
+        cube_for,
+        quad_for,
+        penta_for,
+        hexa_for,
+        hepta_for,
+        octo_for,
+        nono_for,
+    )?;
+    let slot = nono_slot;
+    // The per-item event attaches (M15, eight levels deeper): one attach
+    // commit per event dynamic of the L9 body, emitted inside the nono
+    // reconcile's INSERT arms so every fresh
+    // inner-inner-inner-inner-inner-inner-inner-inner item's element gets its
+    // handler record exactly once.
+    let keyed_event_attaches = item_event_attaches(module, nono_for, &quote!(f), &quote!(index));
+    let unkeyed_event_attaches = item_event_attaches(module, nono_for, &quote!(f), &quote!(i));
+    // The nono free fns: reconcile + apply (+ key when keyed). The reconcile
+    // addresses the OCTO ITEM fragment's list table (`f` — the octo
+    // replay's per-item fragment), the nono apply re-applies the L9 binds
+    // per pass with ALL NINE items substituted.
+    let mut free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    free_fns.push(quote! {
+        fn #apply_nono(g: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
+                        outer_item: #outer_ty_lit, outer_index: i64,
+                        inner_item: #inner_ty_lit, inner_index: i64,
+                        cube_item: #cube_ty_lit, cube_index: i64,
+                        quad_item: #quad_ty_lit, quad_index: i64,
+                        penta_item: #penta_ty_lit, penta_index: i64,
+                        hexa_item: #hexa_ty_lit, hexa_index: i64,
+                        hepta_item: #hepta_ty_lit, hepta_index: i64,
+                        octo_item: #octo_ty_lit, octo_index: i64,
+                        item: #nono_ty_lit, index: i64) {
+            #(#binds)*
+        }
+    });
+    if let Some(key_id) = nono_for.key {
+        let key_expr = module.exprs.get(key_id);
+        let key_ty = match key_expr {
+            lig_ir::expr::Expr::Local(l) if *l == nono_for.item => nono_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if nono_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == octo_for.item => octo_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if octo_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == hepta_for.item => hepta_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if hepta_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == hexa_for.item => hexa_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if hexa_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == penta_for.item => penta_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if penta_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == quad_for.item => quad_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if quad_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == cube_for.item => cube_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if cube_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == inner_for.item => inner_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if inner_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            lig_ir::expr::Expr::Local(l) if *l == outer_for.item => outer_item_ty.clone(),
+            lig_ir::expr::Expr::Local(l) if outer_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
+            _ => codegen_ty_of(module, key_expr),
+        };
+        let raw = gen_nono_item_expr(
+            module, key_id, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
+            hepta_for, octo_for, nono_for,
+        )?;
+        let norm = match &key_ty {
+            Ty::Str => quote!(::lig_runtime::key_hash(&(#raw))),
+            Ty::Int | Ty::Float | Ty::Bool => quote!((#raw) as u64),
+            _ => {
+                return Err(CodegenError::Unsupported(
+                    "nonuply-nested-list key must lower to a string or number",
+                ));
+            }
+        };
+        free_fns.push(quote! {
+            fn #key_nono(outer_item: #outer_ty_lit, outer_index: i64,
+                          inner_item: #inner_ty_lit, inner_index: i64,
+                          cube_item: #cube_ty_lit, cube_index: i64,
+                          quad_item: #quad_ty_lit, quad_index: i64,
+                          penta_item: #penta_ty_lit, penta_index: i64,
+                          hexa_item: #hexa_ty_lit, hexa_index: i64,
+                          hepta_item: #hepta_ty_lit, hepta_index: i64,
+                          octo_item: #octo_ty_lit, octo_index: i64,
+                          item: #nono_ty_lit, index: i64) -> u64 {
+                #norm
+            }
+        });
+    }
+    if nono_for.key.is_some() {
+        free_fns.push(quote! {
+            fn #reconcile_nono(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
+                                outer_item: #outer_ty_lit, outer_index: i64,
+                                inner_item: #inner_ty_lit, inner_index: i64,
+                                cube_item: #cube_ty_lit, cube_index: i64,
+                                quad_item: #quad_ty_lit, quad_index: i64,
+                                penta_item: #penta_ty_lit, penta_index: i64,
+                                hexa_item: #hexa_ty_lit, hexa_index: i64,
+                                hepta_item: #hepta_ty_lit, hepta_index: i64,
+                                octo_item: #octo_ty_lit, octo_index: i64) {
+                let slot: usize = #slot;
+                let items: ::alloc::vec::Vec<#nono_ty_lit> =
+                    ::core::clone::Clone::clone(&(#nono_src));
+                let old_len = f.list_len(slot);
+                let mut old_keys: ::alloc::vec::Vec<u64> =
+                    ::alloc::vec::Vec::with_capacity(old_len);
+                for i in 0..old_len {
+                    old_keys.push(f.list_key(slot, i).unwrap_or(u64::MAX));
+                }
+                let mut new_keys: ::alloc::vec::Vec<u64> =
+                    ::alloc::vec::Vec::with_capacity(items.len());
+                for (i, it) in items.iter().enumerate() {
+                    new_keys.push(#key_nono(
+                        outer_item.clone(),
+                        outer_index,
+                        inner_item.clone(),
+                        inner_index,
+                        cube_item.clone(),
+                        cube_index,
+                        quad_item.clone(),
+                        quad_index,
+                        penta_item.clone(),
+                        penta_index,
+                        hexa_item.clone(),
+                        hexa_index,
+                        hepta_item.clone(),
+                        hepta_index,
+                        octo_item.clone(),
+                        octo_index,
+                        it.clone(),
+                        i as i64,
+                    ));
+                }
+                for step in ::lig_runtime::plan_keyed(&old_keys, &new_keys) {
+                    match step {
+                        ::lig_runtime::SeqOp::Remove { index } => {
+                            f.list_remove(h, slot, index);
+                        }
+                        ::lig_runtime::SeqOp::Move { from, to } => {
+                            f.list_move(h, slot, from, to);
+                        }
+                        ::lig_runtime::SeqOp::Insert { key, index } => {
+                            f.list_insert(
+                                h,
+                                slot,
+                                index,
+                                key,
+                                #nono_tpl,
+                                #nono_holes,
+                                #nono_branches,
+                            );
+                            #keyed_event_attaches
+                        }
+                    }
+                }
+                for (i, it) in items.iter().enumerate() {
+                    if let Some(g) = f.list_item_mut(slot, i) {
+                        #apply_nono(
+                            g,
+                            h,
+                            outer_item.clone(),
+                            outer_index,
+                            inner_item.clone(),
+                            inner_index,
+                            cube_item.clone(),
+                            cube_index,
+                            quad_item.clone(),
+                            quad_index,
+                            penta_item.clone(),
+                            penta_index,
+                            hexa_item.clone(),
+                            hexa_index,
+                            hepta_item.clone(),
+                            hepta_index,
+                            octo_item.clone(),
+                            octo_index,
+                            it.clone(),
+                            i as i64,
+                        );
+                    }
+                }
+            }
+        });
+    } else {
+        free_fns.push(quote! {
+            fn #reconcile_nono(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
+                                outer_item: #outer_ty_lit, outer_index: i64,
+                                inner_item: #inner_ty_lit, inner_index: i64,
+                                cube_item: #cube_ty_lit, cube_index: i64,
+                                quad_item: #quad_ty_lit, quad_index: i64,
+                                penta_item: #penta_ty_lit, penta_index: i64,
+                                hexa_item: #hexa_ty_lit, hexa_index: i64,
+                                hepta_item: #hepta_ty_lit, hepta_index: i64,
+                                octo_item: #octo_ty_lit, octo_index: i64) {
+                let slot: usize = #slot;
+                let items: ::alloc::vec::Vec<#nono_ty_lit> =
+                    ::core::clone::Clone::clone(&(#nono_src));
+                let old = f.list_len(slot);
+                let common = old.min(items.len());
+                for i in common..items.len() {
+                    f.list_insert(
+                        h,
+                        slot,
+                        i,
+                        i as u64,
+                        #nono_tpl,
+                        #nono_holes,
+                        #nono_branches,
+                    );
+                    #unkeyed_event_attaches
+                }
+                for i in (common..old).rev() {
+                    f.list_remove(h, slot, i);
+                }
+                for (i, it) in items.iter().enumerate() {
+                    if let Some(g) = f.list_item_mut(slot, i) {
+                        #apply_nono(
+                            g,
+                            h,
+                            outer_item.clone(),
+                            outer_index,
+                            inner_item.clone(),
+                            inner_index,
+                            cube_item.clone(),
+                            cube_index,
+                            quad_item.clone(),
+                            quad_index,
+                            penta_item.clone(),
+                            penta_index,
+                            hexa_item.clone(),
+                            hexa_index,
+                            hepta_item.clone(),
+                            hepta_index,
+                            octo_item.clone(),
+                            octo_index,
+                            it.clone(),
+                            i as i64,
+                        );
+                    }
+                }
+            }
+        });
+    }
+    // The replay commit: the nono reconcile rides the OCTO apply — the
+    // replay loop's fan-out re-runs it per octo item per pass (the M30
+    // commit discipline, six lists deeper). The octo apply's own
+    // `item`/`index` params ARE the octo level's bindings — they feed the
+    // nono reconcile's `octo_item`/`octo_index` params.
+    nono_commits.push(quote! {
+        #reconcile_nono(g, h, outer_item.clone(), outer_index, inner_item.clone(), inner_index, cube_item.clone(), cube_index, quad_item.clone(), quad_index, penta_item.clone(), penta_index, hexa_item.clone(), hexa_index, hepta_item.clone(), hepta_index, item.clone(), index);
+    });
+    // The nono fire fns: one per event dynamic of the L9 body. Each captures
+    // the payload, re-evaluates ALL NINE sources — the outer source through
+    // `self`, the inner source through the live outer item, the L3 source
+    // through the live inner item, the L4 source through the live cube item,
+    // the L5 source through the live quad item, the L6 source through the
+    // live penta item, the L7 source through the live hexa item, the L8
+    // source through the live hepta item, the L9
+    // source through the live octo item —
+    // substitutes every item/index into the handler body, and flushes
+    // through the checked front (a stale index nono is a no-op; a
+    // non-converging schedule reports the typed `CycleError`).
+    let mut fire_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    let outer_src = gen_expr(module, outer_for.source)?;
+    let inner_fire_src = gen_nested_item_expr(module, inner_for.source, outer_for, inner_for)?;
+    let cube_fire_src =
+        gen_cube_item_expr(module, cube_for.source, outer_for, inner_for, cube_for)?;
+    let quad_fire_src = gen_quad_item_expr(
+        module,
+        quad_for.source,
+        outer_for,
+        inner_for,
+        cube_for,
+        quad_for,
+    )?;
+    let penta_fire_src = gen_penta_item_expr(
+        module,
+        penta_for.source,
+        outer_for,
+        inner_for,
+        cube_for,
+        quad_for,
+        penta_for,
+    )?;
+    let hexa_fire_src = gen_hexa_item_expr(
+        module,
+        hexa_for.source,
+        outer_for,
+        inner_for,
+        cube_for,
+        quad_for,
+        penta_for,
+        hexa_for,
+    )?;
+    let hepta_fire_src = gen_hepta_item_expr(
+        module,
+        hepta_for.source,
+        outer_for,
+        inner_for,
+        cube_for,
+        quad_for,
+        penta_for,
+        hexa_for,
+        hepta_for,
+    )?;
+    let octo_fire_src = gen_octo_item_expr(
+        module,
+        octo_for.source,
+        outer_for,
+        inner_for,
+        cube_for,
+        quad_for,
+        penta_for,
+        hexa_for,
+        hepta_for,
+        octo_for,
+    )?;
+    for (odi, od) in nono_body.dynamics.iter().enumerate() {
+        let DynamicKind::Event { .. } = &od.kind else {
+            continue;
+        };
+        // A reactionless event never attaches (the insert-arm attaches skip
+        // it too), so it gets no fire fn — one fn per attached event, the
+        // M15 contract.
+        if od.reaction.is_none() {
+            continue;
+        }
+        let body = gen_nono_item_handler_expr(
+            module, od.expr, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
+            hepta_for, octo_for, nono_for,
+        )?;
+        let fire = syn::Ident::new(
+            &format!("fire_f{}_d{}", nono_for.body.get(), odi),
+            Span::call_site(),
+        );
+        fire_fns.push(quote! {
+            /// Per-item dispatch glue for a nonuply-nested-list event (M42,
+            /// per-item⁹): capture the event payload, re-evaluate ALL NINE
+            /// sources — the outer through `self`, the inner through the
+            /// live outer item, the L3 through the live inner item, the L4
+            /// through the live cube item, the L5 through the live quad
+            /// item, the L6 through the live penta item, the L7 through the
+            /// live hexa item, the L8 through the live hepta item, the L9
+            /// through the live octo item —
+            /// substitute every
+            /// item/index into the handler body, and flush through the
+            /// checked front — the per-item-nono analogue of the body fire
+            /// fns; a stale index nono returns, and a non-converging
+            /// schedule reports the typed `CycleError` (LIG-E401) instead of
+            /// panicking inside the event.
+            pub fn #fire(&mut self, h: &mut dyn Host, outer_index: usize, inner_index: usize, cube_index: usize, quad_index: usize, penta_index: usize, hexa_index: usize, hepta_index: usize, octo_index: usize, index: usize, ev: &::lig_runtime::EvData) -> Result<(), ::lig_runtime::CycleError> {
+                self.ev = ev.clone();
+                let outer_items: ::alloc::vec::Vec<#outer_ty_lit> =
+                    ::core::clone::Clone::clone(&(#outer_src));
+                let Some(outer_item) = outer_items.get(outer_index) else {
+                    return Ok(());
+                };
+                let outer_index = outer_index as i64;
+                let outer_item = outer_item.clone();
+                let inner_items: ::alloc::vec::Vec<#inner_ty_lit> =
+                    ::core::clone::Clone::clone(&(#inner_fire_src));
+                let Some(inner_item) = inner_items.get(inner_index) else {
+                    return Ok(());
+                };
+                let inner_index = inner_index as i64;
+                let inner_item = inner_item.clone();
+                let cube_items: ::alloc::vec::Vec<#cube_ty_lit> =
+                    ::core::clone::Clone::clone(&(#cube_fire_src));
+                let Some(cube_item) = cube_items.get(cube_index) else {
+                    return Ok(());
+                };
+                let cube_index = cube_index as i64;
+                let cube_item = cube_item.clone();
+                let quad_items: ::alloc::vec::Vec<#quad_ty_lit> =
+                    ::core::clone::Clone::clone(&(#quad_fire_src));
+                let Some(quad_item) = quad_items.get(quad_index) else {
+                    return Ok(());
+                };
+                let quad_index = quad_index as i64;
+                let quad_item = quad_item.clone();
+                let penta_items: ::alloc::vec::Vec<#penta_ty_lit> =
+                    ::core::clone::Clone::clone(&(#penta_fire_src));
+                let Some(penta_item) = penta_items.get(penta_index) else {
+                    return Ok(());
+                };
+                let penta_index = penta_index as i64;
+                let penta_item = penta_item.clone();
+                let hexa_items: ::alloc::vec::Vec<#hexa_ty_lit> =
+                    ::core::clone::Clone::clone(&(#hexa_fire_src));
+                let Some(hexa_item) = hexa_items.get(hexa_index) else {
+                    return Ok(());
+                };
+                let hexa_index = hexa_index as i64;
+                let hexa_item = hexa_item.clone();
+                let hepta_items: ::alloc::vec::Vec<#hepta_ty_lit> =
+                    ::core::clone::Clone::clone(&(#hepta_fire_src));
+                let Some(hepta_item) = hepta_items.get(hepta_index) else {
+                    return Ok(());
+                };
+                let hepta_index = hepta_index as i64;
+                let hepta_item = hepta_item.clone();
+                let octo_items: ::alloc::vec::Vec<#octo_ty_lit> =
+                    ::core::clone::Clone::clone(&(#octo_fire_src));
+                let Some(octo_item) = octo_items.get(octo_index) else {
+                    return Ok(());
+                };
+                let octo_index = octo_index as i64;
+                let octo_item = octo_item.clone();
+                let items: ::alloc::vec::Vec<#nono_ty_lit> =
+                    ::core::clone::Clone::clone(&(#nono_src));
+                let Some(item) = items.get(index) else {
+                    return Ok(());
+                };
+                let index = index as i64;
+                #body;
+                ::lig_runtime::flush_checked(self, h)
+            }
+        });
+    }
+    Ok((free_fns, fire_fns))
+}
+
 /// The per-item octo-list arm (M41, the octuply-nested zone of the E118
 /// discipline): one For dynamic on the HEPTA body, emitted INSIDE the hepta
 /// replay — the M39 arm one level deeper. The L8 list mounts per
@@ -9035,7 +9657,9 @@ fn emit_item_hexa_list_arm(
 /// ONE commit in the hepta apply (`octo_commits` — the caller folds it into
 /// `apply_item_f{hepta_body}`), so the replay contexts (keyed, unkeyed,
 /// composed) cannot drift — the M27/M28/M30/M36/M37/M38/M39 single-mechanism
-/// discipline.
+/// discipline. Since M42 the L8 body's own nested list admits too (the nono
+/// arm — the L9 list mounts per octo item inside the octo replay); a list on
+/// the L9 body keeps the fail-closed discipline.
 ///
 /// Returns the octo free fns (the L8 reconcile/apply/key trio, module-level
 /// like the body's own apply fn) and the octo fire fns (one per L8 event
@@ -9047,9 +9671,8 @@ fn emit_item_hexa_list_arm(
 /// Fail-closed on every shape the arm cannot address: state-reading L8
 /// sources/binds/keys (the state→per-item fan-out is the M14 boundary), L8
 /// sources other than the hepta item binding (the backend lattice types
-/// the item-bound list only), a list on the L8 body (per-item⁹ keeps the
-/// fail-closed discipline), structural dynamics inside the L8 body, and any
-/// deeper fragment below it (the boundary moves, it does not disappear).
+/// the item-bound list only), structural dynamics inside the L8 body, and
+/// any deeper fragment below it (the boundary moves, it does not disappear).
 fn emit_item_octo_list_arm(
     module: &ViewModule,
     frags: &[FragInfo],
@@ -9118,10 +9741,10 @@ fn emit_item_octo_list_arm(
         ));
     };
     let octo_body = &module.fragments[octo_for.body.get() as usize];
-    // M41: the L8 body's own nested list bodies would be the per-item⁹
-    // shape (denied precisely in the dynamics loop below); any OTHER
-    // fragment below the L8 body keeps the structural denial — the
-    // boundary moves, it does not disappear.
+    // M42: the L8 body's own nested list bodies admit (the nono arm —
+    // emitted in the dynamics loop below); any OTHER fragment below the L8
+    // body keeps the structural denial — the boundary moves, it does not
+    // disappear.
     let octo_sublists: Vec<FragmentId> = octo_body
         .dynamics
         .iter()
@@ -9142,10 +9765,17 @@ fn emit_item_octo_list_arm(
         ));
     }
     // Validate + compile the L8 body's OWN surface: scalar binds and events
-    // admit; ANYTHING structural keeps the fail-closed discipline — a list
-    // on the L8 body is the per-item⁹ boundary, the rest is the M28
-    // structural backstop.
+    // admit; since M42 the body's OWN nested list admits (the nono arm —
+    // the L9 list mounts per octo item inside the octo replay); anything
+    // structural keeps the fail-closed discipline — a list on the L9 body
+    // is the per-item¹⁰ boundary, the rest is the M28 structural backstop.
     let mut binds: Vec<proc_macro2::TokenStream> = Vec::new();
+    // M42: the nono reconcile's commit rides the OCTO apply — the replay
+    // loop's fan-out re-runs it per octo item per pass (the M30 commit
+    // discipline, one list deeper).
+    let mut nono_commits: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nono_free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nono_fire_fns: Vec<proc_macro2::TokenStream> = Vec::new();
     for (odi, od) in octo_body.dynamics.iter().enumerate() {
         match &od.kind {
             DynamicKind::Text
@@ -9168,11 +9798,33 @@ fn emit_item_octo_list_arm(
                 }
             }
             DynamicKind::Event { .. } => {}
-            DynamicKind::For(_) => {
-                return Err(CodegenError::Unsupported(
-                    "a list on the octuply-nested body (per-item⁹) keeps the \
-                     fail-closed discipline — the boundary moves, it does not disappear",
-                ));
+            DynamicKind::For(nono_for) => {
+                let (fns, fires) = emit_item_nono_list_arm(
+                    module,
+                    frags,
+                    prefix,
+                    outer_for,
+                    inner_for,
+                    cube_for,
+                    quad_for,
+                    penta_for,
+                    hexa_for,
+                    hepta_for,
+                    octo_for,
+                    nono_for,
+                    outer_item_ty,
+                    inner_item_ty,
+                    cube_item_ty,
+                    quad_item_ty,
+                    penta_item_ty,
+                    hexa_item_ty,
+                    hepta_item_ty,
+                    &octo_item_ty,
+                    odi,
+                    &mut nono_commits,
+                )?;
+                nono_free_fns.extend(fns);
+                nono_fire_fns.extend(fires);
             }
             DynamicKind::If(_)
             | DynamicKind::Component(_)
@@ -9248,8 +9900,10 @@ fn emit_item_octo_list_arm(
                         hepta_item: #hepta_ty_lit, hepta_index: i64,
                         item: #octo_ty_lit, index: i64) {
             #(#binds)*
+            #(#nono_commits)*
         }
     });
+    free_fns.extend(nono_free_fns);
     if let Some(key_id) = octo_for.key {
         let key_expr = module.exprs.get(key_id);
         let key_ty = match key_expr {
@@ -9598,6 +10252,7 @@ fn emit_item_octo_list_arm(
             }
         });
     }
+    fire_fns.extend(nono_fire_fns);
     Ok((free_fns, fire_fns))
 }
 
@@ -10651,6 +11306,7 @@ fn gen_item_expr(
             penta_scope: None,
             hexa_scope: None,
             hepta_scope: None,
+            octo_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -10659,6 +11315,7 @@ fn gen_item_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -10685,6 +11342,7 @@ fn gen_item_handler_expr(
             penta_scope: None,
             hexa_scope: None,
             hepta_scope: None,
+            octo_scope: None,
             clone_item: true,
             clone_outer: false,
             clone_inner: false,
@@ -10693,6 +11351,7 @@ fn gen_item_handler_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -10721,6 +11380,7 @@ fn gen_nested_item_expr(
             penta_scope: None,
             hexa_scope: None,
             hepta_scope: None,
+            octo_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -10729,6 +11389,7 @@ fn gen_nested_item_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -10755,6 +11416,7 @@ fn gen_nested_item_handler_expr(
             penta_scope: None,
             hexa_scope: None,
             hepta_scope: None,
+            octo_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: false,
@@ -10763,6 +11425,7 @@ fn gen_nested_item_handler_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -10794,6 +11457,7 @@ fn gen_cube_item_expr(
             penta_scope: None,
             hexa_scope: None,
             hepta_scope: None,
+            octo_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -10802,6 +11466,7 @@ fn gen_cube_item_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -10829,6 +11494,7 @@ fn gen_cube_item_handler_expr(
             penta_scope: None,
             hexa_scope: None,
             hepta_scope: None,
+            octo_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -10837,6 +11503,7 @@ fn gen_cube_item_handler_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -10870,6 +11537,7 @@ fn gen_quad_item_expr(
             penta_scope: None,
             hexa_scope: None,
             hepta_scope: None,
+            octo_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -10878,6 +11546,7 @@ fn gen_quad_item_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -10906,6 +11575,7 @@ fn gen_quad_item_handler_expr(
             penta_scope: None,
             hexa_scope: None,
             hepta_scope: None,
+            octo_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -10914,6 +11584,7 @@ fn gen_quad_item_handler_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -10949,6 +11620,7 @@ fn gen_penta_item_expr(
             penta_scope: None,
             hexa_scope: None,
             hepta_scope: None,
+            octo_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -10957,6 +11629,7 @@ fn gen_penta_item_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -10986,6 +11659,7 @@ fn gen_penta_item_handler_expr(
             penta_scope: None,
             hexa_scope: None,
             hepta_scope: None,
+            octo_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -10994,6 +11668,7 @@ fn gen_penta_item_handler_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -11030,6 +11705,7 @@ fn gen_hexa_item_expr(
             penta_scope: Some((penta_for.item, penta_for.index)),
             hexa_scope: None,
             hepta_scope: None,
+            octo_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -11038,6 +11714,7 @@ fn gen_hexa_item_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -11068,6 +11745,7 @@ fn gen_hexa_item_handler_expr(
             penta_scope: Some((penta_for.item, penta_for.index)),
             hexa_scope: None,
             hepta_scope: None,
+            octo_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -11076,6 +11754,7 @@ fn gen_hexa_item_handler_expr(
             clone_penta: true,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -11114,6 +11793,7 @@ fn gen_hepta_item_expr(
             penta_scope: Some((penta_for.item, penta_for.index)),
             hexa_scope: Some((hexa_for.item, hexa_for.index)),
             hepta_scope: None,
+            octo_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -11122,6 +11802,7 @@ fn gen_hepta_item_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -11153,6 +11834,7 @@ fn gen_hepta_item_handler_expr(
             penta_scope: Some((penta_for.item, penta_for.index)),
             hexa_scope: Some((hexa_for.item, hexa_for.index)),
             hepta_scope: None,
+            octo_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -11161,6 +11843,7 @@ fn gen_hepta_item_handler_expr(
             clone_penta: true,
             clone_hexa: true,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -11303,6 +11986,7 @@ fn gen_octo_item_expr(
             penta_scope: Some((penta_for.item, penta_for.index)),
             hexa_scope: Some((hexa_for.item, hexa_for.index)),
             hepta_scope: Some((hepta_for.item, hepta_for.index)),
+            octo_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -11311,6 +11995,7 @@ fn gen_octo_item_expr(
             clone_penta: false,
             clone_hexa: false,
             clone_hepta: false,
+            clone_octo: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -11343,6 +12028,7 @@ fn gen_octo_item_handler_expr(
             penta_scope: Some((penta_for.item, penta_for.index)),
             hexa_scope: Some((hexa_for.item, hexa_for.index)),
             hepta_scope: Some((hepta_for.item, hepta_for.index)),
+            octo_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -11351,6 +12037,207 @@ fn gen_octo_item_handler_expr(
             clone_penta: true,
             clone_hexa: true,
             clone_hepta: true,
+            clone_octo: false,
+            state_recv: StateRecv::SelfField,
+        },
+    )
+}
+
+/// One nonuply-nested-list bind commit for the per-item nono-list arm
+/// (M42): the L9 body's scalar dynamics addressed on the
+/// inner-inner-inner-inner-inner-inner-inner-inner item's fragment (`g`),
+/// with all nine item/index pairs substituted — the body's commit shapes,
+/// eight borrow levels deeper.
+fn nono_bind_commit(
+    module: &ViewModule,
+    d: &lig_ir::fragment::DynamicIr,
+    di: usize,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+    quad_for: &lig_ir::fragment::ForIr,
+    penta_for: &lig_ir::fragment::ForIr,
+    hexa_for: &lig_ir::fragment::ForIr,
+    hepta_for: &lig_ir::fragment::ForIr,
+    octo_for: &lig_ir::fragment::ForIr,
+    nono_for: &lig_ir::fragment::ForIr,
+) -> Result<Option<proc_macro2::TokenStream>, CodegenError> {
+    let v = gen_nono_item_expr(
+        module, d.expr, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for, hepta_for,
+        octo_for, nono_for,
+    )?;
+    Ok(match &d.kind {
+        DynamicKind::Text => {
+            // The nine item bindings are the apply fns' `String` params
+            // (deref coerces at `&str`); the index bindings are `i64` and
+            // must stringify; parent-state reads follow their declared type
+            // (and are denied upstream — the L9 surface is item-scoped).
+            let is_str = match module.exprs.get(d.expr) {
+                lig_ir::expr::Expr::Local(l)
+                    if *l == nono_for.item
+                        || *l == octo_for.item
+                        || *l == hepta_for.item
+                        || *l == hexa_for.item
+                        || *l == penta_for.item
+                        || *l == quad_for.item
+                        || *l == cube_for.item
+                        || *l == inner_for.item
+                        || *l == outer_for.item =>
+                {
+                    true
+                }
+                lig_ir::expr::Expr::Local(l) if nono_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if octo_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if hepta_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if hexa_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if penta_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if quad_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if cube_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if inner_for.index.is_some_and(|ix| ix == *l) => false,
+                lig_ir::expr::Expr::Local(l) if outer_for.index.is_some_and(|ix| ix == *l) => false,
+                other => matches!(
+                    codegen_ty_of(module, other),
+                    Ty::Str | Ty::List(_) | Ty::Bool
+                ),
+            };
+            if is_str {
+                Some(quote! { g.set_text(h, #di, &(#v)); })
+            } else {
+                Some(quote! {
+                    {
+                        let mut buf = [0u8; 20];
+                        g.set_text(h, #di, ::lig_runtime::format_i64(&mut buf, #v));
+                    }
+                })
+            }
+        }
+        DynamicKind::Class => Some(quote! { g.set_class(h, #di, Some(&(#v))); }),
+        DynamicKind::Attr { key } => {
+            let key_lit = syn::LitStr::new(module.strings.get(*key), Span::call_site());
+            let is_str = matches!(
+                codegen_ty_of(module, module.exprs.get(d.expr)),
+                Ty::Str | Ty::List(_) | Ty::Bool
+            );
+            if is_str {
+                Some(quote! {
+                    g.set_attr(h, #di, #key_lit, Some(::lig_runtime::AttrVal::Str(&(#v))));
+                })
+            } else {
+                Some(quote! {
+                    g.set_attr(
+                        h,
+                        #di,
+                        #key_lit,
+                        Some(::lig_runtime::AttrVal::Num((#v) as f64)),
+                    );
+                })
+            }
+        }
+        DynamicKind::StyleProp { prop } => {
+            let prop_id = prop.get();
+            Some(quote! {
+                g.set_style_dyn(h, #di, &[(#prop_id, ::lig_runtime::PropVal::Raw(&(#v)))]);
+            })
+        }
+        DynamicKind::Style => {
+            // ADR-0049: the whole-style bind re-applies per replay pass —
+            // the value IS the style text (§8.1), applied wholesale.
+            Some(quote! { g.set_style_str(h, #di, &(#v)); })
+        }
+        _ => None,
+    })
+}
+
+/// `gen_expr` with ALL NINE list scopes resolved (M42, per-item⁹): the
+/// nono body's binds see the L9 list's `item`/`index` params, the L8 list's
+/// `octo_item`/`octo_index` params, the L7 list's
+/// `hepta_item`/`hepta_index` params, the L6 list's
+/// `hexa_item`/`hexa_index` params, the L5 list's `penta_item`/`penta_index`
+/// params, the L4 list's `quad_item`/`quad_index` params, the L3 list's
+/// `cube_item`/`cube_index` params, the middle list's
+/// `inner_item`/`inner_index` params, and the enclosing list's
+/// `outer_item`/`outer_index` params — the L9 source, binds and keys close
+/// over all eight enclosing items (the per-item-nono surface). Parent state
+/// reads take the replay's `s_<field>` params (state-reading L9 surface is
+/// denied upstream).
+fn gen_nono_item_expr(
+    module: &ViewModule,
+    id: ExprId,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+    quad_for: &lig_ir::fragment::ForIr,
+    penta_for: &lig_ir::fragment::ForIr,
+    hexa_for: &lig_ir::fragment::ForIr,
+    hepta_for: &lig_ir::fragment::ForIr,
+    octo_for: &lig_ir::fragment::ForIr,
+    nono_for: &lig_ir::fragment::ForIr,
+) -> Result<proc_macro2::TokenStream, CodegenError> {
+    gen_expr_ctx(
+        module,
+        id,
+        &ExprCtx {
+            item_scope: Some((nono_for.item, nono_for.index)),
+            outer_scope: Some((outer_for.item, outer_for.index)),
+            inner_scope: Some((inner_for.item, inner_for.index)),
+            cube_scope: Some((cube_for.item, cube_for.index)),
+            quad_scope: Some((quad_for.item, quad_for.index)),
+            penta_scope: Some((penta_for.item, penta_for.index)),
+            hexa_scope: Some((hexa_for.item, hexa_for.index)),
+            hepta_scope: Some((hepta_for.item, hepta_for.index)),
+            octo_scope: Some((octo_for.item, octo_for.index)),
+            clone_item: false,
+            clone_outer: false,
+            clone_inner: false,
+            clone_cube: false,
+            clone_quad: false,
+            clone_penta: false,
+            clone_hexa: false,
+            clone_hepta: false,
+            clone_octo: false,
+            state_recv: StateRecv::SParams,
+        },
+    )
+}
+
+/// `gen_expr` for a NONO per-item HANDLER body (M42): all nine scopes
+/// substitute at every nesting level on the `self` receiver, every item
+/// clones per reference (a handler may read any of them twice).
+fn gen_nono_item_handler_expr(
+    module: &ViewModule,
+    id: ExprId,
+    outer_for: &lig_ir::fragment::ForIr,
+    inner_for: &lig_ir::fragment::ForIr,
+    cube_for: &lig_ir::fragment::ForIr,
+    quad_for: &lig_ir::fragment::ForIr,
+    penta_for: &lig_ir::fragment::ForIr,
+    hexa_for: &lig_ir::fragment::ForIr,
+    hepta_for: &lig_ir::fragment::ForIr,
+    octo_for: &lig_ir::fragment::ForIr,
+    nono_for: &lig_ir::fragment::ForIr,
+) -> Result<proc_macro2::TokenStream, CodegenError> {
+    gen_expr_ctx(
+        module,
+        id,
+        &ExprCtx {
+            item_scope: Some((nono_for.item, nono_for.index)),
+            outer_scope: Some((outer_for.item, outer_for.index)),
+            inner_scope: Some((inner_for.item, inner_for.index)),
+            cube_scope: Some((cube_for.item, cube_for.index)),
+            quad_scope: Some((quad_for.item, quad_for.index)),
+            penta_scope: Some((penta_for.item, penta_for.index)),
+            hexa_scope: Some((hexa_for.item, hexa_for.index)),
+            hepta_scope: Some((hepta_for.item, hepta_for.index)),
+            octo_scope: Some((octo_for.item, octo_for.index)),
+            clone_item: true,
+            clone_outer: true,
+            clone_inner: true,
+            clone_cube: true,
+            clone_quad: true,
+            clone_penta: true,
+            clone_hexa: true,
+            clone_hepta: true,
+            clone_octo: true,
             state_recv: StateRecv::SelfField,
         },
     )
