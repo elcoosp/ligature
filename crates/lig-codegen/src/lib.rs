@@ -2052,6 +2052,22 @@ fn generate_component_pieces(
                                              spelling applies CSS text",
                                         ));
                                     }
+                                    // The html spelling renders html text
+                                    // (§6.2) — a bind whose value does not
+                                    // lower to a string keeps the precise
+                                    // denial (no numeric html spelling exists
+                                    // to lift into, ADR-0061; the whole-style
+                                    // boundary's twin).
+                                    if matches!(bind, FillBind::Html)
+                                        && value_kind(module, module.exprs.get(*expr))
+                                            != ValueKind::Str
+                                    {
+                                        return Err(CodegenError::Unsupported(
+                                            "html binds must lower to strings in v1 \
+                                             (format with a template literal) — the html \
+                                             spelling renders html text",
+                                        ));
+                                    }
                                     let raw = gen_expr(module, *expr)?;
                                     // The Str spellings follow the §7.6
                                     // pre-clone discipline: a string literal
@@ -2071,7 +2087,8 @@ fn generate_component_pieces(
                                         | FillBind::Attr { is_str: true, .. }
                                         | FillBind::Class
                                         | FillBind::StyleProp { .. }
-                                        | FillBind::Style => quote! {
+                                        | FillBind::Style
+                                        | FillBind::Html => quote! {
                                             ::lig_runtime::FillVal::Str(#delivered_str)
                                         },
                                         FillBind::Text { is_str: false } => {
@@ -3256,20 +3273,25 @@ fn subtree_is_static(module: &ViewModule, frag_id: FragmentId) -> bool {
 /// Whether a fragment subtree's only dynamics are binds the delivered-value
 /// channel carries (ADR-0045, the reactive branch-fill admission; grown by
 /// the attribute lift, ADR-0046, the class lift, ADR-0047, the style lift,
-/// ADR-0048, the whole-style protocol, ADR-0049, and the event lift,
-/// ADR-0054): text binds, dynamic attributes, dynamic classes, dynamic style
-/// properties, whole-object style binds and event handlers — all are
-/// "parent owns it, the child applies it from delivered data" shapes the
-/// callback applies from a delivered [`FillVal`] or attaches through the
-/// record channel (`Fragment::attach_forward` on the mounted fill, the
-/// parent's `HandlerId` riding as compile-time data). A style prop's value is
+/// ADR-0048, the whole-style protocol, ADR-0049, the event lift,
+/// ADR-0054, and the html lift, ADR-0061): text binds, dynamic attributes,
+/// dynamic classes, dynamic style properties, whole-object style binds,
+/// event handlers and raw-html binds — all are "parent owns it, the child
+/// applies it from delivered data" shapes the callback applies from a
+/// delivered [`FillVal`] or attaches through the record channel
+/// (`Fragment::attach_forward` on the mounted fill, the parent's
+/// `HandlerId` riding as compile-time data). A style prop's value is
 /// a string (§8.1 longhand values), so it rides the existing `Str` kind with
 /// the walk-derived prop id; a whole style's value IS the style text (§8.1),
-/// so it rides the same `Str` kind — one static position, the walk-derived
-/// hole carries the semantics; an event's record is static per fill (the
+/// so it rides the same `Str` kind; an html bind's value IS the html text
+/// (§6.2), so it rides the same `Str` kind and applies through
+/// `Fragment::set_html` — the tiered dynamic's own host commit, whose
+/// profile tier (web = LIG-W105 lint, layout = LIG-E117 deny) was already
+/// decided at admission; an event's record is static per fill (the
 /// parent's reaction id is a compile-time constant), so it rides the
-/// callback's attach section. Refs and html (anything the callback cannot
-/// apply or attach from delivered data) keep the fail-closed denial.
+/// callback's attach section. Refs (anything the callback cannot apply or
+/// attach from delivered data — the coordination carries no parent state,
+/// ADR-0024 §4) keep the fail-closed denial.
 fn subtree_fill_admits(module: &ViewModule, frag_id: FragmentId) -> bool {
     let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
         return false;
@@ -3283,6 +3305,7 @@ fn subtree_fill_admits(module: &ViewModule, frag_id: FragmentId) -> bool {
                 | DynamicKind::StyleProp { .. }
                 | DynamicKind::Style
                 | DynamicKind::Event { .. }
+                | DynamicKind::Html
         )
     }) && frag
         .children
@@ -3340,13 +3363,23 @@ enum FillBind {
     /// spelling — one static position, the walk-derived hole carries the
     /// semantics the per-property family splits across walk and channel.
     Style,
+    /// A raw-html bind (the html lift, ADR-0061): the value IS the html text
+    /// (§6.2/§8.2), written on the hole wholesale (`Fragment::set_html`, the
+    /// html run arm's spelling — the tiered dynamic's own host commit,
+    /// carried on the `Host` trait since M0). No new delivered kind: the
+    /// string rides the existing `Str` spelling, exactly the whole-style
+    /// protocol's discipline. The profile tier was decided at admission —
+    /// web profiles lint LIG-W105 and lower, layout profiles keep the
+    /// LIG-E117 denial — so the channel never moves a profile decision; the
+    /// bind must lower to a string (the whole-style boundary's twin).
+    Html,
 }
 
 /// The delivered binds of a fill subtree, in delivery order: a pre-order walk
-/// of the fragment tree, each text, attribute, class, style-prop or
-/// whole-style dynamic as `(hole index, bind kind, expr)`. Both ends of the
-/// values channel derive their layout from this one walk — the parent's
-/// delivery vec and the callback's application arms cannot disagree.
+/// of the fragment tree, each text, attribute, class, style-prop,
+/// whole-style or raw-html dynamic as `(hole index, bind kind, expr)`. Both
+/// ends of the values channel derive their layout from this one walk — the
+/// parent's delivery vec and the callback's application arms cannot disagree.
 fn fill_deliver_binds(module: &ViewModule, frag_id: FragmentId) -> Vec<(usize, FillBind, ExprId)> {
     let mut out = Vec::new();
     fill_deliver_binds_into(module, frag_id, &mut out);
@@ -3373,6 +3406,7 @@ fn fill_deliver_binds_into(
             DynamicKind::Class => FillBind::Class,
             DynamicKind::StyleProp { prop } => FillBind::StyleProp { prop: *prop },
             DynamicKind::Style => FillBind::Style,
+            DynamicKind::Html => FillBind::Html,
             _ => continue,
         };
         out.push((di, bind, d.expr));
@@ -3442,10 +3476,12 @@ fn collect_outlet_names_into(module: &ViewModule, frag_id: FragmentId, out: &mut
 /// The (outlet, fill) pairs one component use mounts through branch-mount
 /// callbacks (M29): fills whose name matches a branch-internal outlet of
 /// the child's own tree, whose name no root outlet consumed, and whose
-/// content is reaction-free OR text-bind-only (ADR-0045 — the reactive
-/// shape delivers values through the callback). `build_content_ctx` has
-/// validated every fill by the time emission runs — other reactive shapes
-/// error there — so this recomputes the matches without the error paths.
+/// content is reaction-free or rides the protocol (ADR-0045 — the reactive
+/// shape delivers values through the callback; grown by the attribute,
+/// class, style-prop, whole-style, event and html lifts, ADR-0046 through
+/// ADR-0061). `build_content_ctx` has validated every fill by the time
+/// emission runs — other reactive shapes error there — so this recomputes
+/// the matches without the error paths.
 fn branch_fill_wires(
     module: &ViewModule,
     comp_idx: usize,
@@ -3628,6 +3664,16 @@ fn child_props_arg(
                     {
                         if let ::core::option::Option::Some(f) = b.slot_fill_mut(#odi) {
                             f.set_style_str(h, #hole, s);
+                        }
+                    }
+                },
+                FillBind::Html => quote! {
+                    if let ::core::option::Option::Some(
+                        ::lig_runtime::FillVal::Str(s),
+                    ) = vals.get(#k)
+                    {
+                        if let ::core::option::Option::Some(f) = b.slot_fill_mut(#odi) {
+                            f.set_html(h, #hole, s);
                         }
                     }
                 },
@@ -3847,8 +3893,12 @@ fn build_content_ctx(
     // parent-owned event records through the record channel keyed per branch
     // mount (`Fragment::attach_forward` on the mounted fill, the parent's
     // `HandlerId` as compile-time data; dispatch resolves through
-    // `Fragment::forward` to the parent's fire fn). Anything else keeps one
-    // precise denial — the boundary moves, it does not disappear.
+    // `Fragment::forward` to the parent's fire fn). ADR-0061 (the html
+    // lift): the callback additionally applies DELIVERED HTML — the bind's
+    // value is the html text, delivered through the same mirrors and applied
+    // through `Fragment::set_html` (the profile tier was decided at
+    // admission). Anything else keeps one precise denial — the boundary
+    // moves, it does not disappear.
     for use_site in uses {
         let outlets = module
             .component_root(ComponentId::new(use_site.comp_idx as u32))
@@ -3866,12 +3916,13 @@ fn build_content_ctx(
                         return Err(CodegenError::Unsupported(
                             "fill content for a child-side branch outlet carries reactions \
                              the protocol does not carry; the branch-fill callback mounts \
-                             parent statics, applies delivered values and attaches \
-                             parent-owned event records only — parent-authored html and \
-                             refs keep the fail-closed denial (the coordination carries no \
-                             parent state; the delivered binds are statics, text, attribute, \
-                             class, style-prop and whole-style — ADR-0049; the record \
-                             channel carries events — ADR-0054)",
+                             parent statics, applies delivered values, attaches \
+                             parent-owned event records and applies delivered html only — \
+                             parent-authored refs keep the fail-closed denial (the \
+                             coordination carries no parent state; the delivered binds are \
+                             statics, text, attribute, class, style-prop, whole-style \
+                             (ADR-0049), html (ADR-0061) — the record channel carries \
+                             events — ADR-0054)",
                         ));
                     }
                     None => {
