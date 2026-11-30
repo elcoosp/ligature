@@ -169,6 +169,28 @@ fn rules_sync_and_reproducibility_gates_are_green() {
     }
 }
 
+// ADR-0059 §Consequences (M45): "The two-leg `for-event-dodec` fixture pins
+// the generated shape … `lig fixtures verify` matches the committed canonical
+// IR on both legs." ADR-0060 §Consequences (M46) carries the same row for
+// `for-event-tredec`. The fixtures/README behavior table claims both fixtures
+// as delivered; the verify gate enumerates from the disk, so a claimed row
+// without its triple is invisible to it — this pins the claims to the disk.
+#[test]
+fn fixture_readme_rows_exist_on_disk_with_both_legs() {
+    let rows = ["for-event-dodec", "for-event-tredec"];
+    let base = repo_root().join("fixtures/conformance");
+    for name in rows {
+        let dir = base.join(name);
+        assert!(dir.is_dir(), "{name}: the claimed fixture dir is missing");
+        for leg in ["input.solid.tsx", "input.vue", "expected.ir.json"] {
+            assert!(
+                dir.join(leg).is_file(),
+                "{name}/{leg}: the claimed fixture leg is missing"
+            );
+        }
+    }
+}
+
 #[test]
 fn digest_gated_build_keeps_unchanged_units() {
     let src = repo_root().join("fixtures/conformance/counter/input.solid.tsx");
