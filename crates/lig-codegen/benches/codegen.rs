@@ -489,6 +489,21 @@ fn bench_codegen_branch_fill_event(c: &mut Criterion) {
     });
 }
 
+/// Lower the html branch-fill fixture once (ADR-0061: the html lift — the
+/// delivered-html prop-pass spelling, the per-outlet mirrors and the
+/// `set_html` application arm ride generate_module).
+fn bench_codegen_branch_fill_html(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/branch-fill-html/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "branch-fill-html.tsx").expect("fixture lowers");
+    c.bench_function("codegen/branch-fill-html", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("branch-fill-html codegens");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_codegen,
@@ -522,6 +537,7 @@ criterion_group!(
     bench_codegen_branch_fill_class,
     bench_codegen_branch_fill_style,
     bench_codegen_branch_fill_whole_style,
-    bench_codegen_branch_fill_event
+    bench_codegen_branch_fill_event,
+    bench_codegen_branch_fill_html
 );
 criterion_main!(benches);
