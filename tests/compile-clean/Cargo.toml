@@ -95,9 +95,9 @@ too_many_arguments = "allow"
 # props channel as the host's own attr value kind; i64 state into f64 is the
 # existing attr contract, not a new widening.
 cast_precision_loss = "allow"
-# The M42 nono-list unit carries nine-deep `Vec<Vec<…>>` item types (the
-# per-item⁹ surface is nine nested lists deep — the M41 octo unit's
-# eight-deep shape was the previous widest); the generated state struct,
+# The M43 dec-list unit carries ten-deep `Vec<Vec<…>>` item types (the
+# per-item¹⁰ surface is ten nested lists deep — the M42 nono unit's
+# nine-deep shape was the previous widest); the generated state struct,
 # fire-fn source locals and reconcile items spell the nesting verbatim
 # (§7.5: the addressing IS the type), and a type alias would hide the
 # level structure the generated code narrates.
