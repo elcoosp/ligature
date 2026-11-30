@@ -190,10 +190,11 @@ every mount — each row is fixture-pinned on **both** frontend legs:
 | **Octo-list events**         | A keyed `For` on the SEPTUPLY-NESTED list body mounts per HEPTA item on the b's own list table: the L8 binds re-apply per replay pass with all eight items substituted, the L8 handlers attach per fresh inner-inner-inner-inner-inner-inner-inner item, dispatch rides index-oct fire fns | M41   |
 | **Nono-list events**        | A keyed `For` on the OCTUPLY-NESTED list body mounts per OCTO item on the i's own list table: the L9 binds re-apply per replay pass with all nine items substituted, the L9 handlers attach per fresh inner-inner-inner-inner-inner-inner-inner-inner item, dispatch rides index-non fire fns | M42   |
 | **Dec-list events**          | A keyed `For` on the NONUPLY-NESTED list body mounts per NONO item on the em's own list table: the L10 binds re-apply per replay pass with all ten items substituted, the L10 handlers attach per fresh inner-inner-inner-inner-inner-inner-inner-inner-inner item, dispatch rides index-dec fire fns | M43   |
+| **Undec-list events**        | A keyed `For` on the DECUPLY-NESTED list body mounts per DEC item on the u's own list table: the L11 binds re-apply per replay pass with all eleven items substituted, the L11 handlers attach per fresh inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item, dispatch rides index-undec fire fns | M44   |
 
 Every component use's root attaches at its use hole exactly once per mount, in every ownership
 shape. **The boundary stays honest**: handlers deeper than the per-item surface — the legs' own
-subtrees, the nested bodies' own branches, decuply-nested lists — still deny with the precise
+subtrees, the nested bodies' own branches, undecuply-nested lists — still deny with the precise
 code.
 
 ## The no_std runtime
@@ -279,6 +280,7 @@ conformance units built on the mock host, no `dist/` touched:
 | `for_event_octo`                                     | M41: octo-list legs mounting per hepta item and dispatching per octo                          |
 | `for_event_nono`                                     | M42: nono-list legs mounting per octo item and dispatching per nono                           |
 | `for_event_dec`                                      | M43: dec-list legs mounting per nono item and dispatching per dec                             |
+| `for_event_undec`                                    | M44: undec-list legs mounting per dec item and dispatching per undec                          |
 | `branch_fill_child`                                  | M29: a fill for a child's branch-internal outlet mounting per branch through the callback     |
 | `branch_fill_reactive`                               | M31: a text bind in the fill delivered through the values channel, re-applied per mount and delivery |
 | `branch_fill_attr`                                   | M32: an attribute bind in the fill delivered as `FillVal::Num` and written under its key      |
@@ -338,7 +340,7 @@ cargo run -p lig-sourcemap --example resolve_position  # generated positions res
 The compiled subset is **deliberately small**: constructs outside the contract — events in the
 branch legs' subtrees, callback calls, raw DOM access — deny with a precise
 code rather than mis-compile (events on the list body, its direct branch legs, and nested list
-bodies admit: M15 through M43).
+bodies admit: M15 through M44).
 
 | Milestone | Delivered                                                    | Report                       |
 | --------- | ------------------------------------------------------------ | ---------------------------- |
@@ -374,13 +376,14 @@ bodies admit: M15 through M43).
 | M41       | Per-item⁸ lists (the octuply-nested zone lifts)              | [report](docs/m41/REPORT.md) |
 | M42       | Per-item⁹ lists (the nonuply-nested zone lifts)              | [report](docs/m42/REPORT.md) |
 | M43       | Per-item¹⁰ lists (the decuply-nested zone lifts)             | [report](docs/m43/REPORT.md) |
+| M44       | Per-item¹¹ lists (the undecuply-nested zone lifts)           | [report](docs/m44/REPORT.md) |
 
 M0–M11 (the frontends, IR, admission, codegen, runtime, slots and branch assembly) are covered
 by the reports below and the [composition table](#what-composes).
 
 ## Learn more
 
-- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m43/`: what each milestone delivered and measured
+- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m44/`: what each milestone delivered and measured
 - [docs/appendix-a.md](docs/appendix-a.md) — the annotated generated unit every gate pins
 - [Admission rules](docs/admission/rules.md) — the Deny/Lint/Allow table · the [15-doc diagnostic catalog](docs/errors/)
 - [fixtures/README.md](fixtures/README.md) — the conformance contract both frontends must satisfy
@@ -432,6 +435,7 @@ by the reports below and the [composition table](#what-composes).
 | [0055](docs/adr/0055-m41-per-item-octo-lists.md) | Per-item⁸ lists (the octuply-nested zone)    |
 | [0056](docs/adr/0056-m42-per-item-nono-lists.md) | Per-item⁹ lists (the nonuply-nested zone)    |
 | [0057](docs/adr/0057-m43-per-item-dec-lists.md) | Per-item¹⁰ lists (the decuply-nested zone)   |
+| [0058](docs/adr/0058-m44-per-item-undec-lists.md) | Per-item¹¹ lists (the undecuply-nested zone) |
 
 **Consumer & sessions**
 
