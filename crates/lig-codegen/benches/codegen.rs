@@ -357,6 +357,37 @@ fn bench_codegen_for_event_undec(c: &mut Criterion) {
     });
 }
 
+/// Lower the dodec-list fixture once (M45: the per-item¹² mount — the L12
+/// reconcile called from the undec replay, the L12 keyed plan on the undec
+/// item fragment's own list table, and the index-dodec fire fns ride
+/// generate_module).
+fn bench_codegen_for_event_dodec(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/for-event-dodec/input.solid.tsx");
+    let module = lig_parse_solid::lower_module(src, "for-event-dodec.tsx").expect("fixture lowers");
+    c.bench_function("codegen/for-event-dodec", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("for-event-dodec codegens");
+        });
+    });
+}
+
+/// Lower the tredec-list fixture once (M46: the per-item¹³ mount — the L13
+/// reconcile called from the dodec replay, the L13 keyed plan on the dodec
+/// item fragment's own list table, and the index-tredec fire fns ride
+/// generate_module).
+fn bench_codegen_for_event_tredec(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/for-event-tredec/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "for-event-tredec.tsx").expect("fixture lowers");
+    c.bench_function("codegen/for-event-tredec", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("for-event-tredec codegens");
+        });
+    });
+}
+
 /// Lower the reactive branch-fill fixture once (ADR-0045: the state-carrying
 /// protocol — the value-delivering prop-pass arm, the per-outlet mirrors,
 /// setter and value tick ride generate_module).
@@ -483,6 +514,8 @@ criterion_group!(
     bench_codegen_for_event_nono,
     bench_codegen_for_event_dec,
     bench_codegen_for_event_undec,
+    bench_codegen_for_event_dodec,
+    bench_codegen_for_event_tredec,
     bench_codegen_branch_fill_child,
     bench_codegen_branch_fill_reactive,
     bench_codegen_branch_fill_attr,
