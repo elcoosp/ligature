@@ -15,7 +15,7 @@
     <a href="docs/adr/0012-msrv-and-dependency-pins.md"><img src="https://img.shields.io/badge/MSRV-1.97%2B-informational?style=flat-square" alt="MSRV 1.97+"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-informational?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
     <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.4.0-blue?style=flat-square" alt="Version 1.4.0"/></a>
-    <a href="fixtures/README.md"><img src="https://img.shields.io/badge/conformance-58%20fixtures%20%C3%97%202%20legs-informational?style=flat-square" alt="58 conformance fixtures, both frontend legs"/></a>
+    <a href="fixtures/README.md"><img src="https://img.shields.io/badge/conformance-59%20fixtures%20%C3%97%202%20legs-informational?style=flat-square" alt="59 conformance fixtures, both frontend legs"/></a>
   </p>
 </div>
 
@@ -29,7 +29,7 @@
 
 |                                    |                                                                                                                                                                                                      |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 🧬 **Two frontends, one contract** | The same component in Solid TSX and Vue SFC lowers to byte-identical View IR — 58 fixtures × 2 legs, byte-compared against the committed contract on every push.                                     |
+| 🧬 **Two frontends, one contract** | The same component in Solid TSX and Vue SFC lowers to byte-identical View IR — 59 fixtures × 2 legs, byte-compared against the committed contract on every push.                                     |
 | 🚧 **Fail-closed admission**       | Every construct lands in exactly one Deny/Lint/Allow tier — 11 rules, each backed by an allow fixture _and_ a deny/lint fixture, synced 1:1 by CI. A Deny means zero output downstream.              |
 | 📦 **Byte-reproducible codegen**   | `quote!` → `syn::File` → `prettyplease`; the committed counter unit (7,666 B, digest `0x85d06a5c087b3589`) is byte-diffed against fresh generation, and a syn visitor enforces a readability budget. |
 | 🔩 **no_std runtime**              | `#![no_std]` + alloc, `forbid(unsafe_code)`, `Copy` node handles, LIS-stable keyed diffs, a const-scheduled flush — proven on bare-metal targets in CI.                                              |
@@ -41,7 +41,7 @@
 
 | Gate            | What it proves                                                                          | Command               |
 | --------------- | --------------------------------------------------------------------------------------- | --------------------- |
-| Frontend parity | Both legs of all 58 fixtures byte-match the committed IR; a fixture missing a leg fails | `lig fixtures verify` |
+| Frontend parity | Both legs of all 59 fixtures byte-match the committed IR; a fixture missing a leg fails | `lig fixtures verify` |
 | Reproducibility | Committed codegen byte-diffed against a fresh generation + the readability budget       | `lig reproducibility` |
 | Budgets         | Every bench workload under its pinned ceiling (`docs/benchmarks/budgets.toml`)          | `lig budgets`         |
 | no_std          | Bare-metal builds: `thumbv7em-none-eabihf`, `aarch64-unknown-none-softfloat`            | `lig no-std`          |
@@ -181,7 +181,8 @@ every mount — each row is fixture-pinned on **both** frontend legs:
 | **Class fill binds**        | The class lift: a class bind in a branch-mount fill admits — the evaluated name crosses the same values channel and the callback writes it on the fill hole; whole-style binds and events keep one precise denial | M33   |
 | **Style fill binds**        | The style lift: a style-prop bind in a branch-mount fill admits — the evaluated value crosses the same values channel and the callback writes it under the walk-derived prop id (`set_style_dyn`); events keep one precise denial | M34   |
 | **Whole-style fill binds**  | The whole-style delivery protocol: a whole-object style bind (`style={expr}` — one string-typed expression carrying the whole style) in a branch-mount fill admits — the value IS the style text (§8.1), it crosses the same values channel as `FillVal::Str` and the callback applies it wholesale (`set_style_str`, the spelling the whole-style run arm writes); events keep one precise denial | M35   |
-| **Fill events**              | The event lift: an event handler (`onClick={…}` / `@click="…"`) in a branch-mount fill admits — the callback attaches the parent-owned record through the record channel keyed per branch mount (`attach_forward` on the mounted fill, the parent's `HandlerId` as compile-time data), dispatch resolves through `forward` and rides the parent's fire fn; html and refs keep one precise denial | M40   |
+| **Fill events**              | The event lift: an event handler (`onClick={…}` / `@click="…"`) in a branch-mount fill admits — the callback attaches the parent-owned record through the record channel keyed per branch mount (`attach_forward` on the mounted fill, the parent's `HandlerId` as compile-time data), dispatch resolves through `forward` and rides the parent's fire fn; refs keep one precise denial | M40   |
+| **Fill html**                | The html lift: a raw-html bind (`innerHTML={…}` / `v-html`) in a branch-mount fill admits — the value IS the html text (§6.2), it crosses the same values channel as `FillVal::Str` (the whole-style spelling, ADR-0049) and the callback applies it wholesale (`Fragment::set_html`, the spelling the html run arm writes; the profile tier was decided at admission — web lints LIG-W105, layout keeps LIG-E117); refs keep one precise denial | M47   |
 | **Cube-list events**         | A keyed `For` on the NESTED list body mounts per INNER item on the li's own list table: the L3 binds re-apply per replay pass with all three items substituted, the L3 handlers attach per fresh inner-inner item, dispatch rides index-triple fire fns | M30   |
 | **Quad-list events**         | A keyed `For` on the DOUBLY-NESTED list body mounts per CUBE item on the div's own list table: the L4 binds re-apply per replay pass with all four items substituted, the L4 handlers attach per fresh inner-inner-inner item, dispatch rides index-quad fire fns | M36   |
 | **Penta-list events**        | A keyed `For` on the QUADRUPLY-NESTED list body mounts per QUAD item on the p's own list table: the L5 binds re-apply per replay pass with all five items substituted, the L5 handlers attach per fresh inner-inner-inner-inner item, dispatch rides index-quint fire fns | M37   |
@@ -290,6 +291,7 @@ conformance units built on the mock host, no `dist/` touched:
 | `branch_fill_style`                                  | M34: a style-prop bind in the fill delivered as `FillVal::Str` and written under its prop id  |
 | `branch_fill_whole_style`                            | M35: a whole-style bind in the fill delivered as `FillVal::Str` and applied wholesale (`set_style_str`) |
 | `branch_fill_event`                                  | M40: an event in the fill attached through the record channel and dispatched through the parent's fire fn |
+| `branch_fill_html`                                   | M47: an html bind in the fill delivered as `FillVal::Str` and applied wholesale (`set_html`) |
 | `mem_sink`                                           | the full artifact set emitted into memory                                                     |
 | `watch_sync`                                         | `Session::sync`: a watch tick's added/edited/removed diff                                     |
 | `observed_pass`                                      | M19: per-stage outcomes and wall clocks as events                                             |
@@ -342,7 +344,7 @@ cargo run -p lig-sourcemap --example resolve_position  # generated positions res
 The compiled subset is **deliberately small**: constructs outside the contract — events in the
 branch legs' subtrees, callback calls, raw DOM access — deny with a precise
 code rather than mis-compile (events on the list body, its direct branch legs, and nested list
-bodies admit: M15 through M46).
+bodies admit: M15 through M47).
 
 | Milestone | Delivered                                                    | Report                       |
 | --------- | ------------------------------------------------------------ | ---------------------------- |
@@ -381,6 +383,7 @@ bodies admit: M15 through M46).
 | M44       | Per-item¹¹ lists (the undecuply-nested zone lifts)           | [report](docs/m44/REPORT.md) |
 | M45       | Per-item¹² lists (the dodecuply-nested zone lifts)           | [report](docs/m45/REPORT.md) |
 | M46       | Per-item¹³ lists (the tredecuply-nested zone lifts)           | [report](docs/m46/REPORT.md) |
+| M47       | The html lift for branch-fill content (delivered html applied through `set_html`) | [report](docs/m47/REPORT.md) |
 
 M0–M11 (the frontends, IR, admission, codegen, runtime, slots and branch assembly) are covered
 by the reports below and the [composition table](#what-composes).
@@ -442,6 +445,7 @@ by the reports below and the [composition table](#what-composes).
 | [0058](docs/adr/0058-m44-per-item-undec-lists.md) | Per-item¹¹ lists (the undecuply-nested zone) |
 | [0059](docs/adr/0059-m45-per-item-dodec-lists.md) | Per-item¹² lists (the dodecuply-nested zone) |
 | [0060](docs/adr/0060-m46-per-item-tredec-lists.md) | Per-item¹³ lists (the tredecuply-nested zone) |
+| [0061](docs/adr/0061-m47-the-html-branch-fill-lift.md) | The html lift for branch-fill content        |
 
 **Consumer & sessions**
 
