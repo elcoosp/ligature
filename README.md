@@ -15,7 +15,7 @@
     <a href="docs/adr/0012-msrv-and-dependency-pins.md"><img src="https://img.shields.io/badge/MSRV-1.97%2B-informational?style=flat-square" alt="MSRV 1.97+"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-informational?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
     <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.4.0-blue?style=flat-square" alt="Version 1.4.0"/></a>
-    <a href="fixtures/README.md"><img src="https://img.shields.io/badge/conformance-58%20fixtures%20%C3%97%202%20legs-informational?style=flat-square" alt="54 conformance fixtures, both frontend legs"/></a>
+    <a href="fixtures/README.md"><img src="https://img.shields.io/badge/conformance-54%20fixtures%20%C3%97%202%20legs-informational?style=flat-square" alt="54 conformance fixtures, both frontend legs"/></a>
   </p>
 </div>
 
@@ -29,7 +29,7 @@
 
 |                                    |                                                                                                                                                                                                      |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 🧬 **Two frontends, one contract** | The same component in Solid TSX and Vue SFC lowers to byte-identical View IR — 58 fixtures × 2 legs, byte-compared against the committed contract on every push.                                     |
+| 🧬 **Two frontends, one contract** | The same component in Solid TSX and Vue SFC lowers to byte-identical View IR — 54 fixtures × 2 legs, byte-compared against the committed contract on every push.                                     |
 | 🚧 **Fail-closed admission**       | Every construct lands in exactly one Deny/Lint/Allow tier — 11 rules, each backed by an allow fixture _and_ a deny/lint fixture, synced 1:1 by CI. A Deny means zero output downstream.              |
 | 📦 **Byte-reproducible codegen**   | `quote!` → `syn::File` → `prettyplease`; the committed counter unit (7,666 B, digest `0x85d06a5c087b3589`) is byte-diffed against fresh generation, and a syn visitor enforces a readability budget. |
 | 🔩 **no_std runtime**              | `#![no_std]` + alloc, `forbid(unsafe_code)`, `Copy` node handles, LIS-stable keyed diffs, a const-scheduled flush — proven on bare-metal targets in CI.                                              |
@@ -41,7 +41,7 @@
 
 | Gate            | What it proves                                                                          | Command               |
 | --------------- | --------------------------------------------------------------------------------------- | --------------------- |
-| Frontend parity | Both legs of all 58 fixtures byte-match the committed IR; a fixture missing a leg fails | `lig fixtures verify` |
+| Frontend parity | Both legs of all 54 fixtures byte-match the committed IR; a fixture missing a leg fails | `lig fixtures verify` |
 | Reproducibility | Committed codegen byte-diffed against a fresh generation + the readability budget       | `lig reproducibility` |
 | Budgets         | Every bench workload under its pinned ceiling (`docs/benchmarks/budgets.toml`)          | `lig budgets`         |
 | no_std          | Bare-metal builds: `thumbv7em-none-eabihf`, `aarch64-unknown-none-softfloat`            | `lig no-std`          |
@@ -191,12 +191,10 @@ every mount — each row is fixture-pinned on **both** frontend legs:
 | **Nono-list events**        | A keyed `For` on the OCTUPLY-NESTED list body mounts per OCTO item on the i's own list table: the L9 binds re-apply per replay pass with all nine items substituted, the L9 handlers attach per fresh inner-inner-inner-inner-inner-inner-inner-inner item, dispatch rides index-non fire fns | M42   |
 | **Dec-list events**          | A keyed `For` on the NONUPLY-NESTED list body mounts per NONO item on the em's own list table: the L10 binds re-apply per replay pass with all ten items substituted, the L10 handlers attach per fresh inner-inner-inner-inner-inner-inner-inner-inner-inner item, dispatch rides index-dec fire fns | M43   |
 | **Undec-list events**        | A keyed `For` on the DECUPLY-NESTED list body mounts per DEC item on the u's own list table: the L11 binds re-apply per replay pass with all eleven items substituted, the L11 handlers attach per fresh inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item, dispatch rides index-undec fire fns | M44   |
-| **Dodec-list events**        | A keyed `For` on the UNDECUPLY-NESTED list body mounts per UNDEC item on the u's own list table: the L12 binds re-apply per replay pass with all twelve items substituted, the L12 handlers attach per fresh inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item, dispatch rides index-dodec fire fns | M45   |
-| **Tredec-list events**       | A keyed `For` on the DODECUPLY-NESTED list body mounts per DODEC item on the u's own list table: the L13 binds re-apply per replay pass with all thirteen items substituted, the L13 handlers attach per fresh inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item, dispatch rides index-tredec fire fns | M46   |
 
 Every component use's root attaches at its use hole exactly once per mount, in every ownership
 shape. **The boundary stays honest**: handlers deeper than the per-item surface — the legs' own
-subtrees, the nested bodies' own branches, tredecuply-nested lists — still deny with the precise
+subtrees, the nested bodies' own branches, undecuply-nested lists — still deny with the precise
 code.
 
 ## The no_std runtime
@@ -342,7 +340,7 @@ cargo run -p lig-sourcemap --example resolve_position  # generated positions res
 The compiled subset is **deliberately small**: constructs outside the contract — events in the
 branch legs' subtrees, callback calls, raw DOM access — deny with a precise
 code rather than mis-compile (events on the list body, its direct branch legs, and nested list
-bodies admit: M15 through M46).
+bodies admit: M15 through M44).
 
 | Milestone | Delivered                                                    | Report                       |
 | --------- | ------------------------------------------------------------ | ---------------------------- |
@@ -379,15 +377,13 @@ bodies admit: M15 through M46).
 | M42       | Per-item⁹ lists (the nonuply-nested zone lifts)              | [report](docs/m42/REPORT.md) |
 | M43       | Per-item¹⁰ lists (the decuply-nested zone lifts)             | [report](docs/m43/REPORT.md) |
 | M44       | Per-item¹¹ lists (the undecuply-nested zone lifts)           | [report](docs/m44/REPORT.md) |
-| M45       | Per-item¹² lists (the dodecuply-nested zone lifts)           | [report](docs/m45/REPORT.md) |
-| M46       | Per-item¹³ lists (the tredecuply-nested zone lifts)           | [report](docs/m46/REPORT.md) |
 
 M0–M11 (the frontends, IR, admission, codegen, runtime, slots and branch assembly) are covered
 by the reports below and the [composition table](#what-composes).
 
 ## Learn more
 
-- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m46/`: what each milestone delivered and measured
+- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m44/`: what each milestone delivered and measured
 - [docs/appendix-a.md](docs/appendix-a.md) — the annotated generated unit every gate pins
 - [Admission rules](docs/admission/rules.md) — the Deny/Lint/Allow table · the [15-doc diagnostic catalog](docs/errors/)
 - [fixtures/README.md](fixtures/README.md) — the conformance contract both frontends must satisfy
@@ -440,8 +436,6 @@ by the reports below and the [composition table](#what-composes).
 | [0056](docs/adr/0056-m42-per-item-nono-lists.md) | Per-item⁹ lists (the nonuply-nested zone)    |
 | [0057](docs/adr/0057-m43-per-item-dec-lists.md) | Per-item¹⁰ lists (the decuply-nested zone)   |
 | [0058](docs/adr/0058-m44-per-item-undec-lists.md) | Per-item¹¹ lists (the undecuply-nested zone) |
-| [0059](docs/adr/0059-m45-per-item-dodec-lists.md) | Per-item¹² lists (the dodecuply-nested zone) |
-| [0060](docs/adr/0060-m46-per-item-tredec-lists.md) | Per-item¹³ lists (the tredecuply-nested zone) |
 
 **Consumer & sessions**
 
