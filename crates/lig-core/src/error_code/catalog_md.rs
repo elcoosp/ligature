@@ -133,10 +133,10 @@ Render text via {expr}, or build against a web-capable host profile.
 "),
     ("LIG-E118", r#"# LIG-E118 — Event handler beyond the list item body
 
-Status: deny (M1; narrowed by M15, by M17, by M18, by M27, by M28, by M30, then by M36, then by M37, then by M38, then by M39, then by M41, then by M42, then by M43, then by M44, then by M45, then by M46)
+Status: deny (M1; narrowed by M15, by M17, by M18, by M27, by M28, by M30, then by M36, then by M37, then by M38, then by M39, then by M41, then by M42, then by M43, then by M44)
 
 ## message
-Event handler beyond the list item body, its branch legs, and tredecuply-nested list bodies
+Event handler beyond the list item body, its branch legs, and decuply-nested list bodies
 
 ## explanation
 Per-item dispatch for events DIRECTLY on a `For`/`v-for` body is the M15
@@ -237,32 +237,12 @@ inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item, and
 dispatch rides the index-UNDEC-addressed fire fns: outer index, inner
 index, cube index, quad index, penta index, hexa index, hepta index, octo
 index, nono index, dec index,
-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner index). Since
-M45 the zone narrows a fifteenth time: events on the undecuply-nested
-bodies' DIRECT nested list bodies admit (per-item¹² composition — the L12
-list mounts per undec item inside the undec replay, the L12 reconcile
-addresses the UNDEC ITEM fragment's own list table so the per-item-dodec
-state is the fragment-per-item itself, the L12 handler attaches per fresh
-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item,
-and dispatch rides the index-DODEC-addressed fire fns: outer index, inner
-index, cube index, quad index, penta index, hexa index, hepta index, octo
-index, nono index, dec index, undec index,
-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner index).
-Since M46 the zone narrows a sixteenth time: events on the dodecuply-nested
-bodies' DIRECT nested list bodies admit (per-item¹³ composition — the L13
-list mounts per dodec item inside the dodec replay, the L13 reconcile
-addresses the DODEC ITEM fragment's own list table so the per-item-tredec
-state is the fragment-per-item itself, the L13 handler attaches per fresh
-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner
-item, and dispatch rides the index-TREDEC-addressed fire fns: outer index,
-inner index, cube index, quad index, penta index, hexa index, hepta index,
-octo index, nono index, dec index, undec index, dodec index,
-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner
-index). What stays denied is everything BEYOND that surface — events
-inside the legs' own branches and subtrees, events inside the nested
-bodies' own branches, and events inside tredecuply-nested lists. The
-remainder needs composition the dodec replay cannot reach (per-item¹⁴ and
-the state-reading fan-out are carried boundaries, not codegen flags).
+inner-inner-inner-inner-inner-inner-inner-inner-inner-inner index). What
+stays denied is everything BEYOND that surface — events inside the legs'
+own branches and subtrees, events inside the nested bodies' own branches,
+and events inside undecuply-nested lists. The remainder needs composition
+the dec replay cannot reach (per-item¹² and the state-reading fan-out are
+carried boundaries, not codegen flags).
 
 ## suggestion
 Hoist the handler to the list body level (direct, branch-composed, or
@@ -277,10 +257,8 @@ M39), onto a septuply-nested list body seven levels down (admitted since
 M41), onto an octuply-nested list body eight levels down (admitted since
 M42), onto a nonuply-nested list body nine levels down (admitted since
 M43), onto a decuply-nested list body ten levels down (admitted since
-M44), onto an undecuply-nested list body eleven levels down (admitted
-since M45), onto a dodecuply-nested list body twelve levels down (admitted
-since M46), or extract the row into a keyed component (M13 per-item
-instance identity carries the handler per item).
+M44), or extract the row into a keyed component (M13 per-item instance
+identity carries the handler per item).
 "#),
     ("LIG-E401", r"# LIG-E401 — Reactive cycle at runtime
 
