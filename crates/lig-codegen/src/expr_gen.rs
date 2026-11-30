@@ -81,6 +81,18 @@ pub struct ExprCtx {
     /// scopes resolve innermost first (item → dec → nono → octo → hepta →
     /// hexa → penta → quad → cube → inner → outer).
     pub dec_scope: Option<(StrId, Option<StrId>)>,
+    /// The L11 list's item/index scope (M45, per-item¹²): `Local` reads of
+    /// either render as the dodec fn's `undec_item`/`undec_index` params.
+    /// `None` everywhere pre-M45; in the dodec fns' context the twelve
+    /// scopes resolve innermost first (item → undec → dec → nono → octo →
+    /// hepta → hexa → penta → quad → cube → inner → outer).
+    pub undec_scope: Option<(StrId, Option<StrId>)>,
+    /// The L12 list's item/index scope (M46, per-item¹³): `Local` reads of
+    /// either render as the tredec fn's `dodec_item`/`dodec_index` params.
+    /// `None` everywhere pre-M46; in the tredec fns' context the thirteen
+    /// scopes resolve innermost first (item → dodec → undec → dec → nono →
+    /// octo → hepta → hexa → penta → quad → cube → inner → outer).
+    pub tredec_scope: Option<(StrId, Option<StrId>)>,
     /// Whether `Local(item)` reads clone per reference (handler bodies may
     /// read the item more than once; the replay's single-use shapes move).
     pub clone_item: bool,
@@ -114,6 +126,12 @@ pub struct ExprCtx {
     /// Whether `Local(dec_item)` reads clone per reference (undec handler
     /// bodies, same discipline as `clone_item`).
     pub clone_dec: bool,
+    /// Whether `Local(undec_item)` reads clone per reference (dodec handler
+    /// bodies, same discipline as `clone_item`).
+    pub clone_undec: bool,
+    /// Whether `Local(dodec_item)` reads clone per reference (tredec handler
+    /// bodies, same discipline as `clone_item`).
+    pub clone_tredec: bool,
     /// The state-read discipline of the enclosing fn.
     pub state_recv: StateRecv,
 }
@@ -132,6 +150,8 @@ pub const CTX_SELF: ExprCtx = ExprCtx {
     octo_scope: None,
     nono_scope: None,
     dec_scope: None,
+    undec_scope: None,
+    tredec_scope: None,
     clone_item: false,
     clone_outer: false,
     clone_inner: false,
@@ -143,6 +163,8 @@ pub const CTX_SELF: ExprCtx = ExprCtx {
     clone_octo: false,
     clone_nono: false,
     clone_dec: false,
+    clone_undec: false,
+    clone_tredec: false,
     state_recv: StateRecv::SelfField,
 };
 
@@ -242,12 +264,24 @@ fn gen_expr_value(
                     quote!(index)
                 } else {
                     // The ENCLOSING scopes resolve innermost first — the first
-                    // matching scope wins (the M15→M44 substitution chain, one
-                    // row per level: item → dec → nono → octo → hepta → hexa
-                    // → penta → quad → cube → inner → outer). A scope of
-                    // `None` is skipped; a local no scope claims is denied
-                    // (fail-closed, the pre-M15 item-expr contract).
+                    // matching scope wins (the M15→M46 substitution chain, one
+                    // row per level: item → dodec → undec → dec → nono → octo
+                    // → hepta → hexa → penta → quad → cube → inner → outer).
+                    // A scope of `None` is skipped; a local no scope claims is
+                    // denied (fail-closed, the pre-M15 item-expr contract).
                     let enclosing = [
+                        (
+                            ctx.tredec_scope,
+                            ctx.clone_tredec,
+                            "dodec_item",
+                            "dodec_index",
+                        ),
+                        (
+                            ctx.undec_scope,
+                            ctx.clone_undec,
+                            "undec_item",
+                            "undec_index",
+                        ),
                         (ctx.dec_scope, ctx.clone_dec, "dec_item", "dec_index"),
                         (ctx.nono_scope, ctx.clone_nono, "nono_item", "nono_index"),
                         (ctx.octo_scope, ctx.clone_octo, "octo_item", "octo_index"),
