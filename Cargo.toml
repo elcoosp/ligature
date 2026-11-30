@@ -119,7 +119,7 @@ too_many_lines = "allow"              # codegen emitters are table-like token bu
 doc_markdown = "allow"                # CamelCase identifiers (TSX, LIS, dom-expressions) pervade docs
 type_complexity = "allow"             # generate_component_pieces returns the shared (pieces, ident, digest, path, links) core of unit+module generation (§9)
 needless_range_loop = "allow"         # the keyed plan walks live-index steps — index arithmetic IS the algorithm (§7.5); mirrors the generated plan loops
-struct_excessive_bools = "allow"      # ExprCtx threads one clone flag per list scope level (M15/M28/M30/M36/M37/M38/M39/M41/M42: item/outer/inner/cube/quad/penta/hexa/hepta/octo — the flags ARE the per-level discipline, and the struct is crate-internal)
+struct_excessive_bools = "allow"      # ExprCtx threads one clone flag per list scope level (M15/M28/M30/M36/M37/M38/M39/M41/M42/M43: item/outer/inner/cube/quad/penta/hexa/hepta/octo/nono — the flags ARE the per-level discipline, and the struct is crate-internal)
 
 [profile.release]
 lto = "thin"
