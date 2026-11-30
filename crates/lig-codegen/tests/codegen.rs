@@ -3020,3 +3020,157 @@ export function Dec() {
         "the L10 fire fn stays index-dec-addressed: {text}"
     );
 }
+
+#[test]
+fn for_event_undec_nested_list_compiles_per_item_undec() {
+    // The M43 report's "Remaining gaps / risks": "Per-item¹¹ lists (a list
+    // on the L10 body) keep the precise E118 denial — the next level keeps
+    // the one-level-per-milestone recipe (carried, unchanged)" — the undec
+    // zone of the E118 discipline lifts. The acceptance line this test
+    // pins: a For on the L10 body compiles, the L11 list mounts per
+    // inner-inner-inner-inner-inner-inner-inner-inner-inner item inside the
+    // dec replay (the L11 reconcile addresses the DEC ITEM fragment's own
+    // list table — one outer index, one inner index, one cube index, one
+    // quad index, one penta index, one hexa index, one hepta index, one
+    // octo index, one nono index, one dec index, one
+    // inner-inner-inner-inner-inner-inner-inner-inner-inner-inner index),
+    // and dispatch rides index-UNDEC-addressed fire fns.
+    let src = r#"import { For } from "solid-js";
+
+export function Undec() {
+  const [groups, setGroups] = createSignal([[[[[[[[[[["alpha", "beta"]]]]]]]]]]]);
+  const [picked, setPicked] = createSignal("");
+  return (
+    <For each={groups()} key={(g) => g.length}>
+      {(g) => (
+        <ul>
+          <For each={g} key={(s) => s.length}>
+            {(s) => (
+              <li>
+                <For each={s} key={(t) => t.length}>
+                  {(t) => (
+                    <div>
+                      <For each={t} key={(u) => u.length}>
+                        {(u) => (
+                          <p>
+                            <For each={u} key={(v) => v.length}>
+                              {(v) => (
+                                <section>
+                                  <For each={v} key={(n) => n.length}>
+                                    {(n) => (
+                                      <span>
+                                        <For each={n} key={(w) => w.length}>
+                                          {(w) => (
+                                            <b>
+                                              <For each={w} key={(x) => x.length}>
+                                                {(x) => (
+                                                  <i>
+                                                    <For each={x} key={(y) => y.length}>
+                                                      {(y) => (
+                                                        <em>
+                                                          <For each={y} key={(z) => z.length}>
+                                                            {(z) => (
+                                                              <u>
+                                                                <For each={z} key={(q) => q}>
+                                                                  {(q) => <u onClick={() => setPicked(q)}>{q}</u>}
+                                                                </For>
+                                                              </u>
+                                                            )}
+                                                          </For>
+                                                        </em>
+                                                      )}
+                                                    </For>
+                                                  </i>
+                                                )}
+                                              </For>
+                                            </b>
+                                          )}
+                                        </For>
+                                      </span>
+                                    )}
+                                  </For>
+                                </section>
+                              )}
+                            </For>
+                          </p>
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </For>
+              </li>
+            )}
+          </For>
+        </ul>
+      )}
+    </For>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "for-event-undec.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect(
+            "codegen: an event inside a list on the L10 body compiles — the per-item¹¹ \
+                 zone of the E118 discipline lifts with the M43 mechanism one level deeper",
+        )
+        .text;
+    // The L11 reconcile rides the DEC apply — the fan-out rides the dec
+    // replay (one outer index, one inner index, one cube index, one quad
+    // index, one penta index, one hexa index, one hepta index, one octo
+    // index, one nono index, one dec index, one
+    // inner-inner-inner-inner-inner-inner-inner-inner-inner-inner index),
+    // the M43 single-mechanism discipline one list deeper.
+    let dec_apply = text
+        .split("fn apply_item_f")
+        .nth(10)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the dec per-item apply fn is emitted")
+        .to_string();
+    assert!(
+        dec_apply.contains("reconcile_item_f"),
+        "the L11 list reconciles inside the dec replay: {dec_apply}"
+    );
+    // The L11 reconcile addresses the DEC ITEM fragment's own list table
+    // (the per-item¹¹ state): keyed plan, list_insert with the L11 body
+    // template, and the attach per fresh inner-inner-inner-inner-inner-
+    // inner-inner-inner-inner item. The undec trio precedes the L10
+    // reconcile in emission order (the undec fns join the free-fn set
+    // first), so nth(1) is the L11 reconcile.
+    let undec = text
+        .split("fn reconcile_item_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the undec reconcile fn is emitted")
+        .to_string();
+    assert!(
+        undec.contains("list_insert("),
+        "the L11 list mounts on the dec item fragment's table: {undec}"
+    );
+    assert!(
+        undec.contains(".attach("),
+        "the L11 handler attaches per fresh inner-inner-inner-inner-inner-inner-inner-inner-inner item: {undec}"
+    );
+    assert!(
+        undec.contains("dec_item"),
+        "the L11 reconcile carries the dec item (the per-item¹¹ surface): {undec}"
+    );
+    // Dispatch rides the index-UNDEC-addressed fire fn: one outer index, one
+    // inner index, one cube index, one quad index, one penta index, one
+    // hexa index, one hepta index, one octo index, one nono index, one dec
+    // index, one inner-inner-inner-inner-inner-inner-inner-inner-inner-
+    // inner index (prettyplease puts each param on its own line).
+    assert!(
+        text.contains("pub fn fire_f")
+            && text.contains("outer_index: usize,")
+            && text.contains("inner_index: usize,")
+            && text.contains("cube_index: usize,")
+            && text.contains("quad_index: usize,")
+            && text.contains("penta_index: usize,")
+            && text.contains("hexa_index: usize,")
+            && text.contains("hepta_index: usize,")
+            && text.contains("octo_index: usize,")
+            && text.contains("nono_index: usize,")
+            && text.contains("dec_index: usize,"),
+        "the L11 fire fn stays index-undec-addressed: {text}"
+    );
+}
