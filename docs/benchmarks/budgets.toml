@@ -433,3 +433,13 @@ name = "codegen_for_event_dec"
 metric = "time"
 budget = 37000.0
 note = "M43 reference median 7020.90 µs (lig budgets, release, Linux x86_64; the dec reconcile + apply + key trio and the index-dec fire fn ride generate_module); ≈5.3× headroom"
+
+# M44 (per-item¹¹): the undec-list codegen workload — the L11 reconcile
+# called from the dec replay, the L11 keyed plan on the dec item
+# fragment's own list table, and the index-undec fire fns ride
+# generate_module.
+[[budget]]
+name = "codegen_for_event_undec"
+metric = "time"
+budget = 45000.0
+note = "M44 reference median 8716.63 µs (lig budgets, release, Linux x86_64; the undec reconcile + apply + key trio and the index-undec fire fn ride generate_module); ≈5.2× headroom"
