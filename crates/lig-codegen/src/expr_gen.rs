@@ -75,6 +75,12 @@ pub struct ExprCtx {
     /// resolve innermost first (item → nono → octo → hepta → hexa → penta →
     /// quad → cube → inner → outer).
     pub nono_scope: Option<(StrId, Option<StrId>)>,
+    /// The L10 list's item/index scope (M44, per-item¹¹): `Local` reads of
+    /// either render as the undec fn's `dec_item`/`dec_index` params.
+    /// `None` everywhere pre-M44; in the undec fns' context the eleven
+    /// scopes resolve innermost first (item → dec → nono → octo → hepta →
+    /// hexa → penta → quad → cube → inner → outer).
+    pub dec_scope: Option<(StrId, Option<StrId>)>,
     /// Whether `Local(item)` reads clone per reference (handler bodies may
     /// read the item more than once; the replay's single-use shapes move).
     pub clone_item: bool,
@@ -105,6 +111,9 @@ pub struct ExprCtx {
     /// Whether `Local(nono_item)` reads clone per reference (dec handler
     /// bodies, same discipline as `clone_item`).
     pub clone_nono: bool,
+    /// Whether `Local(dec_item)` reads clone per reference (undec handler
+    /// bodies, same discipline as `clone_item`).
+    pub clone_dec: bool,
     /// The state-read discipline of the enclosing fn.
     pub state_recv: StateRecv,
 }
@@ -122,6 +131,7 @@ pub const CTX_SELF: ExprCtx = ExprCtx {
     hepta_scope: None,
     octo_scope: None,
     nono_scope: None,
+    dec_scope: None,
     clone_item: false,
     clone_outer: false,
     clone_inner: false,
@@ -132,6 +142,7 @@ pub const CTX_SELF: ExprCtx = ExprCtx {
     clone_hepta: false,
     clone_octo: false,
     clone_nono: false,
+    clone_dec: false,
     state_recv: StateRecv::SelfField,
 };
 
@@ -231,12 +242,13 @@ fn gen_expr_value(
                     quote!(index)
                 } else {
                     // The ENCLOSING scopes resolve innermost first — the first
-                    // matching scope wins (the M15→M43 substitution chain, one
-                    // row per level: item → nono → octo → hepta → hexa → penta
-                    // → quad → cube → inner → outer). A scope of `None` is
-                    // skipped; a local no scope claims is denied (fail-closed,
-                    // the pre-M15 item-expr contract).
+                    // matching scope wins (the M15→M44 substitution chain, one
+                    // row per level: item → dec → nono → octo → hepta → hexa
+                    // → penta → quad → cube → inner → outer). A scope of
+                    // `None` is skipped; a local no scope claims is denied
+                    // (fail-closed, the pre-M15 item-expr contract).
                     let enclosing = [
+                        (ctx.dec_scope, ctx.clone_dec, "dec_item", "dec_index"),
                         (ctx.nono_scope, ctx.clone_nono, "nono_item", "nono_index"),
                         (ctx.octo_scope, ctx.clone_octo, "octo_item", "octo_index"),
                         (
