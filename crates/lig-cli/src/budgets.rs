@@ -342,6 +342,8 @@ fn samples_for(name: &str) -> usize {
         | "codegen_for_event_nono"
         | "codegen_for_event_dec"
         | "codegen_for_event_undec"
+        | "codegen_for_event_dodec"
+        | "codegen_for_event_tredec"
         | "codegen_branch_fill_child"
         | "codegen_branch_fill_reactive"
         | "codegen_branch_fill_attr"
@@ -510,6 +512,16 @@ fn for_event_dec_source(root: &Path) -> String {
 
 fn for_event_undec_source(root: &Path) -> String {
     let path = root.join("fixtures/conformance/for-event-undec/input.solid.tsx");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+fn for_event_dodec_source(root: &Path) -> String {
+    let path = root.join("fixtures/conformance/for-event-dodec/input.solid.tsx");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+fn for_event_tredec_source(root: &Path) -> String {
+    let path = root.join("fixtures/conformance/for-event-tredec/input.solid.tsx");
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
@@ -926,6 +938,22 @@ fn measure(name: &str, root: &Path) -> f64 {
                 black_box(u);
             })
         }
+        "codegen_for_event_dodec" => {
+            let src = for_event_dodec_source(root);
+            let m = lig_parse_solid::lower_module(&src, "for-event-dodec.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
+        "codegen_for_event_tredec" => {
+            let src = for_event_tredec_source(root);
+            let m = lig_parse_solid::lower_module(&src, "for-event-tredec.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
         "codegen_branch_fill_child" => {
             let src = branch_fill_child_source(root);
             let m = lig_parse_solid::lower_module(&src, "branch-fill-child.tsx").expect("lower");
@@ -1142,6 +1170,8 @@ const REGISTRY: &[&str] = &[
     "codegen_for_event_nono",
     "codegen_for_event_dec",
     "codegen_for_event_undec",
+    "codegen_for_event_dodec",
+    "codegen_for_event_tredec",
     "codegen_branch_fill_child",
     "codegen_branch_fill_reactive",
     "codegen_branch_fill_attr",
