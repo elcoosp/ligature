@@ -95,9 +95,9 @@ too_many_arguments = "allow"
 # props channel as the host's own attr value kind; i64 state into f64 is the
 # existing attr contract, not a new widening.
 cast_precision_loss = "allow"
-# The M44 undec-list unit carries eleven-deep `Vec<Vec<…>>` item types (the
-# per-item¹¹ surface is eleven nested lists deep — the M43 dec unit's
-# ten-deep shape was the previous widest); the generated state struct,
+# The M46 tredec-list unit carries thirteen-deep `Vec<Vec<…>>` item types (the
+# per-item¹³ surface is thirteen nested lists deep — the M45 dodec unit's
+# twelve-deep shape was the previous widest); the generated state struct,
 # fire-fn source locals and reconcile items spell the nesting verbatim
 # (§7.5: the addressing IS the type), and a type alias would hide the
 # level structure the generated code narrates.
