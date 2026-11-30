@@ -1393,9 +1393,11 @@ mod tests {
         // codegen_for_event_octo, the nono-list zone lifts with
         // codegen_for_event_nono, the dec-list zone lifts with
         // codegen_for_event_dec, the undec-list zone lifts with
-        // codegen_for_event_undec, and the event lift adds
-        // codegen_branch_fill_event), all named, no dupes.
-        assert_eq!(REGISTRY.len(), 49);
+        // codegen_for_event_undec, the event lift adds
+        // codegen_branch_fill_event, the dodec-list zone lifts with
+        // codegen_for_event_dodec, and the tredec-list zone lifts with
+        // codegen_for_event_tredec), all named, no dupes.
+        assert_eq!(REGISTRY.len(), 51);
         let mut sorted: Vec<_> = REGISTRY.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
