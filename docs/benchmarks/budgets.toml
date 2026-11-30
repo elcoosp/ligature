@@ -423,3 +423,13 @@ name = "codegen_for_event_nono"
 metric = "time"
 budget = 31000.0
 note = "M42 reference median 6091.49 µs (lig budgets, release, Linux x86_64; the nono reconcile + apply + key trio and the index-non fire fn ride generate_module); ≈5.1× headroom"
+
+# M43 (per-item¹⁰): the dec-list codegen workload — the L10 reconcile
+# called from the nono replay, the L10 keyed plan on the nono item
+# fragment's own list table, and the index-dec fire fns ride
+# generate_module.
+[[budget]]
+name = "codegen_for_event_dec"
+metric = "time"
+budget = 37000.0
+note = "M43 reference median 7020.90 µs (lig budgets, release, Linux x86_64; the dec reconcile + apply + key trio and the index-dec fire fn ride generate_module); ≈5.3× headroom"
