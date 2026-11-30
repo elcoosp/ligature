@@ -133,10 +133,10 @@ Render text via {expr}, or build against a web-capable host profile.
 "),
     ("LIG-E118", r#"# LIG-E118 — Event handler beyond the list item body
 
-Status: deny (M1; narrowed by M15, by M17, by M18, by M27, by M28, by M30, then by M36, then by M37, then by M38, then by M39, then by M41, then by M42, then by M43)
+Status: deny (M1; narrowed by M15, by M17, by M18, by M27, by M28, by M30, then by M36, then by M37, then by M38, then by M39, then by M41, then by M42, then by M43, then by M44)
 
 ## message
-Event handler beyond the list item body, its branch legs, and nonuply-nested list bodies
+Event handler beyond the list item body, its branch legs, and decuply-nested list bodies
 
 ## explanation
 Per-item dispatch for events DIRECTLY on a `For`/`v-for` body is the M15
@@ -227,11 +227,21 @@ fragment-per-item itself, the L10 handler attaches per fresh
 inner-inner-inner-inner-inner-inner-inner-inner-inner item, and dispatch
 rides the index-DEC-addressed fire fns: outer index, inner index, cube
 index, quad index, penta index, hexa index, hepta index, octo index, nono
-index, inner-inner-inner-inner-inner-inner-inner-inner-inner index). What
+index, inner-inner-inner-inner-inner-inner-inner-inner-inner index). Since
+M44 the zone narrows a fourteenth time: events on the decuply-nested
+bodies' DIRECT nested list bodies admit (per-item¹¹ composition — the L11
+list mounts per dec item inside the dec replay, the L11 reconcile addresses
+the DEC ITEM fragment's own list table so the per-item-undec state is the
+fragment-per-item itself, the L11 handler attaches per fresh
+inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item, and
+dispatch rides the index-UNDEC-addressed fire fns: outer index, inner
+index, cube index, quad index, penta index, hexa index, hepta index, octo
+index, nono index, dec index,
+inner-inner-inner-inner-inner-inner-inner-inner-inner-inner index). What
 stays denied is everything BEYOND that surface — events inside the legs'
 own branches and subtrees, events inside the nested bodies' own branches,
-and events inside decuply-nested lists. The remainder needs composition
-the nono replay cannot reach (per-item¹¹ and the state-reading fan-out are
+and events inside undecuply-nested lists. The remainder needs composition
+the dec replay cannot reach (per-item¹² and the state-reading fan-out are
 carried boundaries, not codegen flags).
 
 ## suggestion
@@ -246,7 +256,8 @@ M38), onto a sextuply-nested list body six levels down (admitted since
 M39), onto a septuply-nested list body seven levels down (admitted since
 M41), onto an octuply-nested list body eight levels down (admitted since
 M42), onto a nonuply-nested list body nine levels down (admitted since
-M43), or extract the row into a keyed component (M13 per-item instance
+M43), onto a decuply-nested list body ten levels down (admitted since
+M44), or extract the row into a keyed component (M13 per-item instance
 identity carries the handler per item).
 "#),
     ("LIG-E401", r"# LIG-E401 — Reactive cycle at runtime
