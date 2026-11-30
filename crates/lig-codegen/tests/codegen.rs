@@ -2873,3 +2873,150 @@ export function Nono() {
         "the L9 fire fn stays index-non-addressed: {text}"
     );
 }
+
+#[test]
+fn for_event_dec_nested_list_compiles_per_item_dec() {
+    // The M42 report's "Remaining gaps / risks": "Per-item¹⁰ lists (a list
+    // on the L9 body) keep the precise E118 denial — the next level keeps
+    // the one-level-per-milestone recipe (carried, unchanged)" — the dec
+    // zone of the E118 discipline lifts. The acceptance line this test
+    // pins: a For on the L9 body compiles, the L10 list mounts per
+    // inner-inner-inner-inner-inner-inner-inner-inner item inside the nono
+    // replay (the L10 reconcile addresses the NONO ITEM fragment's own list
+    // table — one outer index, one inner index, one cube index, one quad
+    // index, one penta index, one hexa index, one hepta index, one octo
+    // index, one nono index, one
+    // inner-inner-inner-inner-inner-inner-inner-inner-inner index), and
+    // dispatch rides index-DEC-addressed fire fns.
+    let src = r#"import { For } from "solid-js";
+
+export function Dec() {
+  const [groups, setGroups] = createSignal([[[[[[[[[["alpha", "beta"]]]]]]]]]]);
+  const [picked, setPicked] = createSignal("");
+  return (
+    <For each={groups()} key={(g) => g.length}>
+      {(g) => (
+        <ul>
+          <For each={g} key={(s) => s.length}>
+            {(s) => (
+              <li>
+                <For each={s} key={(t) => t.length}>
+                  {(t) => (
+                    <div>
+                      <For each={t} key={(u) => u.length}>
+                        {(u) => (
+                          <p>
+                            <For each={u} key={(v) => v.length}>
+                              {(v) => (
+                                <section>
+                                  <For each={v} key={(n) => n.length}>
+                                    {(n) => (
+                                      <span>
+                                        <For each={n} key={(w) => w.length}>
+                                          {(w) => (
+                                            <b>
+                                              <For each={w} key={(x) => x.length}>
+                                                {(x) => (
+                                                  <i>
+                                                    <For each={x} key={(y) => y.length}>
+                                                      {(y) => (
+                                                        <em>
+                                                          <For each={y} key={(z) => z}>
+                                                            {(z) => <u onClick={() => setPicked(z)}>{z}</u>}
+                                                          </For>
+                                                        </em>
+                                                      )}
+                                                    </For>
+                                                  </i>
+                                                )}
+                                              </For>
+                                            </b>
+                                          )}
+                                        </For>
+                                      </span>
+                                    )}
+                                  </For>
+                                </section>
+                              )}
+                            </For>
+                          </p>
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </For>
+              </li>
+            )}
+          </For>
+        </ul>
+      )}
+    </For>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "for-event-dec.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect(
+            "codegen: an event inside a list on the L9 body compiles — the per-item¹⁰ \
+                 zone of the E118 discipline lifts with the M42 mechanism one level deeper",
+        )
+        .text;
+    // The L10 reconcile rides the NONO apply — the fan-out rides the nono
+    // replay (one outer index, one inner index, one cube index, one quad
+    // index, one penta index, one hexa index, one hepta index, one octo
+    // index, one nono index, one
+    // inner-inner-inner-inner-inner-inner-inner-inner-inner index), the
+    // M42 single-mechanism discipline one list deeper.
+    let nono_apply = text
+        .split("fn apply_item_f")
+        .nth(9)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the nono per-item apply fn is emitted")
+        .to_string();
+    assert!(
+        nono_apply.contains("reconcile_item_f"),
+        "the L10 list reconciles inside the nono replay: {nono_apply}"
+    );
+    // The L10 reconcile addresses the NONO ITEM fragment's own list table
+    // (the per-item¹⁰ state): keyed plan, list_insert with the L10 body
+    // template, and the attach per fresh inner-inner-inner-inner-inner-
+    // inner-inner-inner item. The dec trio precedes the L9 reconcile in
+    // emission order (the dec fns join the free-fn set first), so nth(1) is
+    // the L10 reconcile.
+    let dec = text
+        .split("fn reconcile_item_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the dec reconcile fn is emitted")
+        .to_string();
+    assert!(
+        dec.contains("list_insert("),
+        "the L10 list mounts on the nono item fragment's table: {dec}"
+    );
+    assert!(
+        dec.contains(".attach("),
+        "the L10 handler attaches per fresh inner-inner-inner-inner-inner-inner-inner-inner item: {dec}"
+    );
+    assert!(
+        dec.contains("nono_item"),
+        "the L10 reconcile carries the nono item (the per-item¹⁰ surface): {dec}"
+    );
+    // Dispatch rides the index-DEC-addressed fire fn: one outer index, one
+    // inner index, one cube index, one quad index, one penta index, one
+    // hexa index, one hepta index, one octo index, one nono index, one
+    // inner-inner-inner-inner-inner-inner-inner-inner-inner index
+    // (prettyplease puts each param on its own line).
+    assert!(
+        text.contains("pub fn fire_f")
+            && text.contains("outer_index: usize,")
+            && text.contains("inner_index: usize,")
+            && text.contains("cube_index: usize,")
+            && text.contains("quad_index: usize,")
+            && text.contains("penta_index: usize,")
+            && text.contains("hexa_index: usize,")
+            && text.contains("hepta_index: usize,")
+            && text.contains("octo_index: usize,")
+            && text.contains("nono_index: usize,"),
+        "the L10 fire fn stays index-dec-addressed: {text}"
+    );
+}
