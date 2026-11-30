@@ -65,13 +65,15 @@ pub trait ComponentUnit: Reactions {
 ///
 /// The variant set is the bind family the protocol carries — an integer or
 /// owned string (the text-bind family), plus the attribute lift's numeric
-/// attribute values. The class and style-prop lifts (ADR-0047, ADR-0048)
-/// ride the existing `Str` kind: a class name and a style prop's value are
-/// strings, and the walk-derived positions carry the semantics (hole, key,
-/// prop id). Events, refs, html and whole-object style binds stay outside
-/// the protocol: the callback cannot attach parent-owned records
-/// (ADR-0024 §4), and the remaining kinds are their own admission lifts, so
-/// they keep the fail-closed denial.
+/// attribute values. The class and style-prop lifts (ADR-0047, ADR-0048),
+/// the whole-style protocol (ADR-0049) and the html lift (ADR-0061) ride the
+/// existing `Str` kind: a class name, a style prop's value, a whole style's
+/// CSS text and an html bind's html text are strings, and the walk-derived
+/// positions carry the semantics (hole, key, prop id). Events ride the
+/// record channel (ADR-0054), not this enum: the callback attaches the
+/// parent-owned records through the mounted fill's own fragment. Refs stay
+/// outside the protocol: the callback cannot capture parent state
+/// (ADR-0024 §4), so they keep the fail-closed denial.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FillVal {
     /// An integer bind value (the numeric text-bind family).
@@ -87,7 +89,8 @@ pub enum FillVal {
 }
 
 /// The branch-mount fill callback (M29, the ADR-0024 §4 coordination; grown
-/// by the state-carrying protocol, ADR-0045): the parent-authored mount a
+/// by the state-carrying protocol, ADR-0045, the event record channel,
+/// ADR-0054, and the html lift, ADR-0061): the parent-authored mount a
 /// use site registers on a child instance for one branch-internal outlet,
 /// which the child's branch-mount arm invokes with the freshly mounted
 /// branch fragment and the outlet's current value mirrors.
