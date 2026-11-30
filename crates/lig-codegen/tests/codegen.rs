@@ -1095,8 +1095,8 @@ export function Panel({ flag }) {
         .expect_err("ref-carrying fill content for a branch outlet stays denied");
     assert!(
         err.to_string().contains(
-            "the branch-fill callback mounts parent statics, applies delivered values \
-             and attaches parent-owned event records only"
+            "the branch-fill callback mounts parent statics, applies delivered values, \
+             attaches parent-owned event records and applies delivered html only"
         ),
         "the precise reason names the protocol boundary: {err}"
     );
@@ -1387,6 +1387,111 @@ export function Panel({ flag }) {
     assert!(
         text.contains("fill(h, b, &self.fill_vals_f") && text.contains("_BFILL_D"),
         "the value tick passes the outlet's mirrors: {text}"
+    );
+}
+
+#[test]
+fn child_branch_outlet_fill_with_html_bind_compiles_and_delivers() {
+    // The html lift (ADR-0061 — the M46 report's carried gap, quoted: "Refs
+    // and html in branch-mount fills keep the precise denial — the callback
+    // cannot capture parent refs (ADR-0024 §4) and html is a host capability
+    // the record channel does not carry; their protocols stay real designs,
+    // unstarted (carried, unchanged)"). The plan's acceptance, pinned for the
+    // HTML half: a raw-html bind (`innerHTML={expr}` / `v-html`, §6.2/§8.2)
+    // inside a branch-outlet fill COMPILES — the bind's value is a string the
+    // parent evaluates in its prop-pass arm and delivers through the child's
+    // per-outlet mirrors (`FillVal::Str` — the ADR-0049 spelling: the value IS
+    // the html text, the walk-derived hole carries the semantics), and the
+    // child's branch-mount arm mounts the fill AND applies the delivered html
+    // (`Fragment::set_html` — the same tiered dynamic the html run arm
+    // writes; the host capability rides the HOST trait, which has carried
+    // `set_html` since M0, and the profile tier was decided at admission:
+    // web profiles lint W105 and lower, layout profiles keep the LIG-E117
+    // denial). Re-delivery re-applies through the outlet's value tick. The
+    // REF half keeps its denial (the callback still cannot capture parent
+    // state, ADR-0024 §4).
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  const [on, setOn] = createSignal(true);
+  const [rich, setRich] = createSignal("<b>bold</b>");
+  return (
+    <Panel flag={on()} header={<span innerHTML={rich()} />} />
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_html.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    // The parent registers the state-carrying callback and delivers the
+    // evaluated html through the per-outlet mirrors (the Str spelling — the
+    // html value is the string the host renders, §6.2).
+    assert!(
+        text.contains("as ::lig_runtime::BranchFill"),
+        "the parent registers the branch-fill callback: {text}"
+    );
+    assert!(
+        text.contains("::lig_runtime::FillVal::Str("),
+        "the prop-pass arm delivers the evaluated html as a Str value: {text}"
+    );
+    assert!(
+        text.contains("set_fill_vals_f"),
+        "the child exposes the generic per-outlet value setter: {text}"
+    );
+    // The callback's application arm writes the html on the fill hole — the
+    // same `set_html` spelling the html run arm writes (the host commit the
+    // Host trait has carried since M0).
+    assert!(
+        text.contains(".set_html("),
+        "the callback arm applies the delivered value as the hole's html: {text}"
+    );
+    // The child's branch-mount arm invokes the callback with the current
+    // mirrors; the value-tick reaction re-applies on re-delivery.
+    assert!(
+        text.contains("fill(h, b, &self.fill_vals_f") && text.contains("_BFILL_D"),
+        "the value tick passes the outlet's mirrors: {text}"
+    );
+}
+
+#[test]
+fn child_branch_outlet_fill_with_non_string_html_bind_stays_denied() {
+    // Boundary of the html lift (ADR-0061): a raw-html bind whose value does
+    // NOT lower to a string keeps the precise codegen denial — the delivered
+    // slice carries strings and `set_html` renders html text (§6.2), and no
+    // numeric html spelling exists to lift into. The profile tier was
+    // already decided at admission (web = W105 lint, layout = LIG-E117
+    // deny); this boundary is the VALUE-kind one, the whole-style
+    // precedent's twin. The boundary moves, it does not disappear.
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  const [on, setOn] = createSignal(true);
+  const [count, setCount] = createSignal(3);
+  return (
+    <Panel flag={on()} header={<span innerHTML={count()} />} />
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_html_num.tsx").expect("lower");
+    let err = lig_codegen::generate_module(&module)
+        .expect_err("a non-string html bind keeps the precise codegen denial");
+    assert!(
+        err.to_string()
+            .contains("html binds must lower to strings in v1"),
+        "the precise codegen reason names the html rule: {err}"
     );
 }
 
