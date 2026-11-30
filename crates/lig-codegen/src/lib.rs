@@ -10365,1567 +10365,8 @@ fn emit_item_dec_list_arm(
     Ok((free_fns, fire_fns))
 }
 
-/// The per-item tredec-list arm (M46, the tredecuply-nested zone of the E118
-/// discipline): one For dynamic on the DODEC body, emitted INSIDE the dodec
-/// replay — the M45 arm one level deeper. The L13 list mounts per
-/// inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner
-/// item — the tredec reconcile addresses the DODEC ITEM fragment's own list
-/// table (`ensure_list` resolves the L13 For's branch anchor on the dodec
-/// body's numbering; each dodec item is its own `Fragment`), so the
-/// per-item-tredec state is the fragment-per-item itself: one outer index,
-/// one inner index, one cube index, one quad index, one penta index, one
-/// hexa index, one hepta index, one octo index, one nono index, one dec
-/// index, one undec index, one dodec index, one
-/// inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner
-/// index, no parallel store (the recursive teardown disposes the L13 table
-/// with the dodec item). The L13 body's own scalar binds and events admit
-/// (the binds re-apply per replay pass through the tredec apply — the M45
-/// bind discipline one level deeper; the L13 events attach ONCE per fresh
-/// inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner
-/// item at the tredec insert arm, the M15 attach discipline twelve levels
-/// deeper). The replay call site is ONE commit in the dodec apply
-/// (`tredec_commits` — the caller folds it into `apply_item_f{dodec_body}`),
-/// so the replay contexts (keyed, unkeyed, composed) cannot drift — the
-/// M27/M28/M30/M36/M37/M38/M39/M41/M42/M43/M44/M45 single-mechanism
-/// discipline.
-///
-/// Returns the tredec free fns (the L13 reconcile/apply/key trio, module-level
-/// like the body's own apply fn) and the tredec fire fns (one per L13 event
-/// dynamic — index-TREDEC-addressed dispatch: outer index, inner index, cube
-/// index, quad index, penta index, hexa index, hepta index, octo index,
-/// nono index, dec index, undec index, dodec index,
-/// inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner
-/// index).
-///
-/// # Errors
-/// Fail-closed on every shape the arm cannot address: state-reading L13
-/// sources/binds/keys (the state→per-item fan-out is the M14 boundary), L13
-/// sources other than the dodec item binding (the backend lattice types
-/// the item-bound list only), a list on the L13 body (per-item¹⁴ keeps the
-/// fail-closed discipline), structural dynamics inside the L13 body, and any
-/// deeper fragment below it (the boundary moves, it does not disappear).
-fn emit_item_tredec_list_arm(
-    module: &ViewModule,
-    frags: &[FragInfo],
-    prefix: &str,
-    outer_for: &lig_ir::fragment::ForIr,
-    inner_for: &lig_ir::fragment::ForIr,
-    cube_for: &lig_ir::fragment::ForIr,
-    quad_for: &lig_ir::fragment::ForIr,
-    penta_for: &lig_ir::fragment::ForIr,
-    hexa_for: &lig_ir::fragment::ForIr,
-    hepta_for: &lig_ir::fragment::ForIr,
-    octo_for: &lig_ir::fragment::ForIr,
-    nono_for: &lig_ir::fragment::ForIr,
-    dec_for: &lig_ir::fragment::ForIr,
-    undec_for: &lig_ir::fragment::ForIr,
-    dodec_for: &lig_ir::fragment::ForIr,
-    tredec_for: &lig_ir::fragment::ForIr,
-    outer_item_ty: &Ty,
-    inner_item_ty: &Ty,
-    cube_item_ty: &Ty,
-    quad_item_ty: &Ty,
-    penta_item_ty: &Ty,
-    hexa_item_ty: &Ty,
-    hepta_item_ty: &Ty,
-    octo_item_ty: &Ty,
-    nono_item_ty: &Ty,
-    dec_item_ty: &Ty,
-    undec_item_ty: &Ty,
-    dodec_item_ty: &Ty,
-    di: usize,
-    tredec_commits: &mut Vec<proc_macro2::TokenStream>,
-) -> Result<(Vec<proc_macro2::TokenStream>, Vec<proc_macro2::TokenStream>), CodegenError> {
-    if expr_reads_state(module.exprs.get(tredec_for.source)) {
-        return Err(CodegenError::Unsupported(
-            "state-reading tredecuply-nested-list sources need the state-to-per-item fan-out \
-             (the M14 per-item slot-bind boundary) — keep the source item-bound",
-        ));
-    }
-    if let Some(key_id) = tredec_for.key
-        && expr_reads_state(module.exprs.get(key_id))
-    {
-        return Err(CodegenError::Unsupported(
-            "state-reading tredecuply-nested-list keys need the state-to-per-item fan-out \
-             (the M14 per-item slot-bind boundary) — keep the key item-bound",
-        ));
-    }
-    // The L13 item type: the source reads the dodec item binding directly
-    // (`each={z}`), so its element type IS the dodec item's element type.
-    let tredec_item_ty: Ty = match module.exprs.get(tredec_for.source) {
-        lig_ir::expr::Expr::Local(l) if *l == dodec_for.item => match dodec_item_ty {
-            Ty::List(inner) => (**inner).clone(),
-            _ => {
-                return Err(CodegenError::Unsupported(
-                    "the tredecuply-nested list source must lower to a list — the dodec \
-                     item's element type carries the L13 item type",
-                ));
-            }
-        },
-        _ => {
-            return Err(CodegenError::Unsupported(
-                "the tredecuply-nested list source must read the dodec item binding directly \
-                 (item-bound lists only — the backend lattice types the item's element \
-                 list; state-reading sources keep the M14 boundary)",
-            ));
-        }
-    };
-    let dodec_body = &module.fragments[dodec_for.body.get() as usize];
-    let Some(tredec_slot) = branch_slot_of_dynamic(dodec_body, di as u32) else {
-        return Err(CodegenError::Unsupported(
-            "tredecuply-nested dynamic carries no branch anchor slot",
-        ));
-    };
-    let Some(tredec_info) = frags.iter().find(|f| f.id == tredec_for.body) else {
-        return Err(CodegenError::Unsupported(
-            "tredecuply-nested body missing from the component tree",
-        ));
-    };
-    let tredec_body = &module.fragments[tredec_for.body.get() as usize];
-    // M46: the L13 body's own nested list bodies would be the per-item¹⁴
-    // shape (denied precisely in the dynamics loop below); any OTHER
-    // fragment below the L13 body keeps the structural denial — the
-    // boundary moves, it does not disappear.
-    let tredec_sublists: Vec<FragmentId> = tredec_body
-        .dynamics
-        .iter()
-        .filter_map(|d| match &d.kind {
-            DynamicKind::For(f) => Some(f.body),
-            _ => None,
-        })
-        .collect();
-    if tredec_body
-        .children
-        .iter()
-        .any(|c| !tredec_sublists.contains(c))
-    {
-        return Err(CodegenError::Unsupported(
-            "structural content inside tredecuply-nested list bodies is not admitted — \
-             per-item composition beyond the L13 body's own surface is the \
-             foundation follow-up",
-        ));
-    }
-    // Validate + compile the L13 body's OWN surface: scalar binds and events
-    // admit; ANYTHING structural keeps the fail-closed discipline — a list
-    // on the L13 body is the per-item¹⁴ boundary, the rest is the M28
-    // structural backstop.
-    let mut binds: Vec<proc_macro2::TokenStream> = Vec::new();
-    for (odi, od) in tredec_body.dynamics.iter().enumerate() {
-        match &od.kind {
-            DynamicKind::Text
-            | DynamicKind::Class
-            | DynamicKind::Attr { .. }
-            | DynamicKind::StyleProp { .. }
-            | DynamicKind::Style => {
-                if expr_reads_state(module.exprs.get(od.expr)) {
-                    return Err(CodegenError::Unsupported(
-                        "state-reading binds inside tredecuply-nested list bodies need the \
-                         state-to-per-item fan-out (the M14 per-item slot-bind \
-                         boundary)",
-                    ));
-                }
-                if let Some(ts) = tredec_bind_commit(
-                    module, od, odi, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
-                    hepta_for, octo_for, nono_for, dec_for, undec_for, dodec_for, tredec_for,
-                )? {
-                    binds.push(ts);
-                }
-            }
-            DynamicKind::Event { .. } => {}
-            DynamicKind::For(_) => {
-                return Err(CodegenError::Unsupported(
-                    "a list on the tredecuply-nested body (per-item¹⁴) keeps the \
-                     fail-closed discipline — the boundary moves, it does not disappear",
-                ));
-            }
-            DynamicKind::If(_)
-            | DynamicKind::Component(_)
-            | DynamicKind::Slot { .. }
-            | DynamicKind::Html
-            | DynamicKind::Ref
-            | DynamicKind::Children
-            | DynamicKind::PropPass { .. } => {
-                return Err(CodegenError::Unsupported(
-                    "structural dynamics inside tredecuply-nested list bodies are not \
-                     admitted — per-item composition beyond the L13 body's own surface \
-                     keeps the fail-closed discipline",
-                ));
-            }
-        }
-    }
-    let tredec_tpl = tpl_ident(prefix, tredec_info.template_id);
-    let tredec_holes = hole_ident(prefix, tredec_info.id.get() as usize);
-    let tredec_branches = branch_ident(prefix, tredec_info.id.get() as usize);
-    let outer_ty_lit: syn::Type = syn::parse_str(&ty_name(outer_item_ty)).expect("valid item type");
-    let inner_ty_lit: syn::Type = syn::parse_str(&ty_name(inner_item_ty)).expect("valid item type");
-    let cube_ty_lit: syn::Type = syn::parse_str(&ty_name(cube_item_ty)).expect("valid item type");
-    let quad_ty_lit: syn::Type = syn::parse_str(&ty_name(quad_item_ty)).expect("valid item type");
-    let penta_ty_lit: syn::Type = syn::parse_str(&ty_name(penta_item_ty)).expect("valid item type");
-    let hexa_ty_lit: syn::Type = syn::parse_str(&ty_name(hexa_item_ty)).expect("valid item type");
-    let hepta_ty_lit: syn::Type = syn::parse_str(&ty_name(hepta_item_ty)).expect("valid item type");
-    let octo_ty_lit: syn::Type = syn::parse_str(&ty_name(octo_item_ty)).expect("valid item type");
-    let nono_ty_lit: syn::Type = syn::parse_str(&ty_name(nono_item_ty)).expect("valid item type");
-    let dec_ty_lit: syn::Type = syn::parse_str(&ty_name(dec_item_ty)).expect("valid item type");
-    let undec_ty_lit: syn::Type = syn::parse_str(&ty_name(undec_item_ty)).expect("valid item type");
-    let dodec_ty_lit: syn::Type = syn::parse_str(&ty_name(dodec_item_ty)).expect("valid item type");
-    let tredec_ty_lit: syn::Type =
-        syn::parse_str(&ty_name(&tredec_item_ty)).expect("valid item type");
-    let apply_tredec = syn::Ident::new(
-        &format!("apply_item_f{}", tredec_for.body.get()),
-        Span::call_site(),
-    );
-    let reconcile_tredec = syn::Ident::new(
-        &format!("reconcile_item_f{}", tredec_for.body.get()),
-        Span::call_site(),
-    );
-    let key_tredec = syn::Ident::new(
-        &format!("key_of_f{}", tredec_for.body.get()),
-        Span::call_site(),
-    );
-    let tredec_src = gen_tredec_item_expr(
-        module,
-        tredec_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-        octo_for,
-        nono_for,
-        dec_for,
-        undec_for,
-        dodec_for,
-        tredec_for,
-    )?;
-    let slot = tredec_slot;
-    // The per-item event attaches (M15, twelve levels deeper): one attach
-    // commit per event dynamic of the L13 body, emitted inside the tredec
-    // reconcile's INSERT arms so every fresh
-    // inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item's
-    // element gets its handler record exactly once.
-    let keyed_event_attaches = item_event_attaches(module, tredec_for, &quote!(f), &quote!(index));
-    let unkeyed_event_attaches = item_event_attaches(module, tredec_for, &quote!(f), &quote!(i));
-    // The tredec free fns: reconcile + apply (+ key when keyed). The reconcile
-    // addresses the DODEC ITEM fragment's list table (`f` — the dodec
-    // replay's per-item fragment), the tredec apply re-applies the L13 binds
-    // per pass with ALL THIRTEEN items substituted.
-    let mut free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
-    free_fns.push(quote! {
-        fn #apply_tredec(g: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
-                        outer_item: #outer_ty_lit, outer_index: i64,
-                        inner_item: #inner_ty_lit, inner_index: i64,
-                        cube_item: #cube_ty_lit, cube_index: i64,
-                        quad_item: #quad_ty_lit, quad_index: i64,
-                        penta_item: #penta_ty_lit, penta_index: i64,
-                        hexa_item: #hexa_ty_lit, hexa_index: i64,
-                        hepta_item: #hepta_ty_lit, hepta_index: i64,
-                        octo_item: #octo_ty_lit, octo_index: i64,
-                        nono_item: #nono_ty_lit, nono_index: i64,
-                        dec_item: #dec_ty_lit, dec_index: i64,
-                        undec_item: #undec_ty_lit, undec_index: i64,
-                        dodec_item: #dodec_ty_lit, dodec_index: i64,
-                        item: #tredec_ty_lit, index: i64) {
-            #(#binds)*
-        }
-    });
-    if let Some(key_id) = tredec_for.key {
-        let key_expr = module.exprs.get(key_id);
-        let key_ty = match key_expr {
-            lig_ir::expr::Expr::Local(l) if *l == tredec_for.item => tredec_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if tredec_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == dodec_for.item => dodec_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if dodec_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == nono_for.item => nono_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if nono_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == octo_for.item => octo_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if octo_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == hepta_for.item => hepta_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if hepta_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == hexa_for.item => hexa_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if hexa_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == penta_for.item => penta_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if penta_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == quad_for.item => quad_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if quad_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == cube_for.item => cube_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if cube_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == inner_for.item => inner_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if inner_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == outer_for.item => outer_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if outer_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            _ => codegen_ty_of(module, key_expr),
-        };
-        let raw = gen_tredec_item_expr(
-            module, key_id, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
-            hepta_for, octo_for, nono_for, dec_for, undec_for, dodec_for, tredec_for,
-        )?;
-        let norm = match &key_ty {
-            Ty::Str => quote!(::lig_runtime::key_hash(&(#raw))),
-            Ty::Int | Ty::Float | Ty::Bool => quote!((#raw) as u64),
-            _ => {
-                return Err(CodegenError::Unsupported(
-                    "tredecuply-nested-list key must lower to a string or number",
-                ));
-            }
-        };
-        free_fns.push(quote! {
-            fn #key_tredec(outer_item: #outer_ty_lit, outer_index: i64,
-                          inner_item: #inner_ty_lit, inner_index: i64,
-                          cube_item: #cube_ty_lit, cube_index: i64,
-                          quad_item: #quad_ty_lit, quad_index: i64,
-                          penta_item: #penta_ty_lit, penta_index: i64,
-                          hexa_item: #hexa_ty_lit, hexa_index: i64,
-                          hepta_item: #hepta_ty_lit, hepta_index: i64,
-                          octo_item: #octo_ty_lit, octo_index: i64,
-                          nono_item: #nono_ty_lit, nono_index: i64,
-                          dec_item: #dec_ty_lit, dec_index: i64,
-                          undec_item: #undec_ty_lit, undec_index: i64,
-                          dodec_item: #dodec_ty_lit, dodec_index: i64,
-                          item: #tredec_ty_lit, index: i64) -> u64 {
-                #norm
-            }
-        });
-    }
-    if tredec_for.key.is_some() {
-        free_fns.push(quote! {
-            fn #reconcile_tredec(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
-                                outer_item: #outer_ty_lit, outer_index: i64,
-                                inner_item: #inner_ty_lit, inner_index: i64,
-                                cube_item: #cube_ty_lit, cube_index: i64,
-                                quad_item: #quad_ty_lit, quad_index: i64,
-                                penta_item: #penta_ty_lit, penta_index: i64,
-                                hexa_item: #hexa_ty_lit, hexa_index: i64,
-                                hepta_item: #hepta_ty_lit, hepta_index: i64,
-                                octo_item: #octo_ty_lit, octo_index: i64,
-                                nono_item: #nono_ty_lit, nono_index: i64,
-                                dec_item: #dec_ty_lit, dec_index: i64,
-                                undec_item: #undec_ty_lit, undec_index: i64,
-                                dodec_item: #dodec_ty_lit, dodec_index: i64) {
-                let slot: usize = #slot;
-                let items: ::alloc::vec::Vec<#tredec_ty_lit> =
-                    ::core::clone::Clone::clone(&(#tredec_src));
-                let old_len = f.list_len(slot);
-                let mut old_keys: ::alloc::vec::Vec<u64> =
-                    ::alloc::vec::Vec::with_capacity(old_len);
-                for i in 0..old_len {
-                    old_keys.push(f.list_key(slot, i).unwrap_or(u64::MAX));
-                }
-                let mut new_keys: ::alloc::vec::Vec<u64> =
-                    ::alloc::vec::Vec::with_capacity(items.len());
-                for (i, it) in items.iter().enumerate() {
-                    new_keys.push(#key_tredec(
-                        outer_item.clone(),
-                        outer_index,
-                        inner_item.clone(),
-                        inner_index,
-                        cube_item.clone(),
-                        cube_index,
-                        quad_item.clone(),
-                        quad_index,
-                        penta_item.clone(),
-                        penta_index,
-                        hexa_item.clone(),
-                        hexa_index,
-                        hepta_item.clone(),
-                        hepta_index,
-                        octo_item.clone(),
-                        octo_index,
-                        nono_item.clone(),
-                        nono_index,
-                        dec_item.clone(),
-                        dec_index,
-                        undec_item.clone(),
-                        undec_index,
-                        dodec_item.clone(),
-                        dodec_index,
-                        it.clone(),
-                        i as i64,
-                    ));
-                }
-                for step in ::lig_runtime::plan_keyed(&old_keys, &new_keys) {
-                    match step {
-                        ::lig_runtime::SeqOp::Remove { index } => {
-                            f.list_remove(h, slot, index);
-                        }
-                        ::lig_runtime::SeqOp::Move { from, to } => {
-                            f.list_move(h, slot, from, to);
-                        }
-                        ::lig_runtime::SeqOp::Insert { key, index } => {
-                            f.list_insert(
-                                h,
-                                slot,
-                                index,
-                                key,
-                                #tredec_tpl,
-                                #tredec_holes,
-                                #tredec_branches,
-                            );
-                            #keyed_event_attaches
-                        }
-                    }
-                }
-                for (i, it) in items.iter().enumerate() {
-                    if let Some(g) = f.list_item_mut(slot, i) {
-                        #apply_tredec(
-                            g,
-                            h,
-                            outer_item.clone(),
-                            outer_index,
-                            inner_item.clone(),
-                            inner_index,
-                            cube_item.clone(),
-                            cube_index,
-                            quad_item.clone(),
-                            quad_index,
-                            penta_item.clone(),
-                            penta_index,
-                            hexa_item.clone(),
-                            hexa_index,
-                            hepta_item.clone(),
-                            hepta_index,
-                            octo_item.clone(),
-                            octo_index,
-                            nono_item.clone(),
-                            nono_index,
-                            dec_item.clone(),
-                            dec_index,
-                            undec_item.clone(),
-                            undec_index,
-                            dodec_item.clone(),
-                            dodec_index,
-                            it.clone(),
-                            i as i64,
-                        );
-                    }
-                }
-            }
-        });
-    } else {
-        free_fns.push(quote! {
-            fn #reconcile_tredec(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
-                                outer_item: #outer_ty_lit, outer_index: i64,
-                                inner_item: #inner_ty_lit, inner_index: i64,
-                                cube_item: #cube_ty_lit, cube_index: i64,
-                                quad_item: #quad_ty_lit, quad_index: i64,
-                                penta_item: #penta_ty_lit, penta_index: i64,
-                                hexa_item: #hexa_ty_lit, hexa_index: i64,
-                                hepta_item: #hepta_ty_lit, hepta_index: i64,
-                                octo_item: #octo_ty_lit, octo_index: i64,
-                                nono_item: #nono_ty_lit, nono_index: i64,
-                                dec_item: #dec_ty_lit, dec_index: i64,
-                                undec_item: #undec_ty_lit, undec_index: i64,
-                                dodec_item: #dodec_ty_lit, dodec_index: i64) {
-                let slot: usize = #slot;
-                let items: ::alloc::vec::Vec<#tredec_ty_lit> =
-                    ::core::clone::Clone::clone(&(#tredec_src));
-                let old = f.list_len(slot);
-                let common = old.min(items.len());
-                for i in common..items.len() {
-                    f.list_insert(
-                        h,
-                        slot,
-                        i,
-                        i as u64,
-                        #tredec_tpl,
-                        #tredec_holes,
-                        #tredec_branches,
-                    );
-                    #unkeyed_event_attaches
-                }
-                for i in (common..old).rev() {
-                    f.list_remove(h, slot, i);
-                }
-                for (i, it) in items.iter().enumerate() {
-                    if let Some(g) = f.list_item_mut(slot, i) {
-                        #apply_tredec(
-                            g,
-                            h,
-                            outer_item.clone(),
-                            outer_index,
-                            inner_item.clone(),
-                            inner_index,
-                            cube_item.clone(),
-                            cube_index,
-                            quad_item.clone(),
-                            quad_index,
-                            penta_item.clone(),
-                            penta_index,
-                            hexa_item.clone(),
-                            hexa_index,
-                            hepta_item.clone(),
-                            hepta_index,
-                            octo_item.clone(),
-                            octo_index,
-                            nono_item.clone(),
-                            nono_index,
-                            dec_item.clone(),
-                            dec_index,
-                            undec_item.clone(),
-                            undec_index,
-                            dodec_item.clone(),
-                            dodec_index,
-                            it.clone(),
-                            i as i64,
-                        );
-                    }
-                }
-            }
-        });
-    }
-    // The replay commit: the tredec reconcile rides the DODEC apply — the
-    // replay loop's fan-out re-runs it per dodec item per pass (the M30
-    // commit discipline, ten lists deeper). The dodec apply's own
-    // `item`/`index` params ARE the dodec level's bindings — they feed the
-    // tredec reconcile's `dodec_item`/`dodec_index` params.
-    tredec_commits.push(quote! {
-        #reconcile_tredec(g, h, outer_item.clone(), outer_index, inner_item.clone(), inner_index, cube_item.clone(), cube_index, quad_item.clone(), quad_index, penta_item.clone(), penta_index, hexa_item.clone(), hexa_index, hepta_item.clone(), hepta_index, octo_item.clone(), octo_index, nono_item.clone(), nono_index, dec_item.clone(), dec_index, undec_item.clone(), undec_index, item.clone(), index);
-    });
-    // The tredec fire fns: one per event dynamic of the L12 body. Each captures
-    // the payload, re-evaluates ALL THIRTEEN sources — the outer source
-    // through `self`, the inner source through the live outer item, the L3
-    // source through the live inner item, the L4 source through the live
-    // cube item, the L5 source through the live quad item, the L6 source
-    // through the live penta item, the L7 source through the live hexa
-    // item, the L8 source through the live hepta item, the L9 source
-    // through the live octo item, the L10 source through the live nono
-    // item, the L11 source through the live dec item, the L12 source
-    // through the live undec item, the L13 source through the live dodec
-    // item —
-    // substitutes every item/index into the handler body, and flushes
-    // through the checked front (a stale index tredec is a no-op; a
-    // non-converging schedule reports the typed `CycleError`).
-    let mut fire_fns: Vec<proc_macro2::TokenStream> = Vec::new();
-    let outer_src = gen_expr(module, outer_for.source)?;
-    let inner_fire_src = gen_nested_item_expr(module, inner_for.source, outer_for, inner_for)?;
-    let cube_fire_src =
-        gen_cube_item_expr(module, cube_for.source, outer_for, inner_for, cube_for)?;
-    let quad_fire_src = gen_quad_item_expr(
-        module,
-        quad_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-    )?;
-    let penta_fire_src = gen_penta_item_expr(
-        module,
-        penta_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-    )?;
-    let hexa_fire_src = gen_hexa_item_expr(
-        module,
-        hexa_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-    )?;
-    let hepta_fire_src = gen_hepta_item_expr(
-        module,
-        hepta_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-    )?;
-    let octo_fire_src = gen_octo_item_expr(
-        module,
-        octo_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-        octo_for,
-    )?;
-    let nono_fire_src = gen_nono_item_expr(
-        module,
-        nono_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-        octo_for,
-        nono_for,
-    )?;
-    let dec_fire_src = gen_dec_item_expr(
-        module,
-        dec_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-        octo_for,
-        nono_for,
-        dec_for,
-    )?;
-    let undec_fire_src = gen_undec_item_expr(
-        module,
-        undec_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-        octo_for,
-        nono_for,
-        dec_for,
-        undec_for,
-    )?;
-    let dodec_fire_src = gen_dodec_item_expr(
-        module,
-        dodec_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-        octo_for,
-        nono_for,
-        dec_for,
-        undec_for,
-        dodec_for,
-    )?;
-    for (odi, od) in tredec_body.dynamics.iter().enumerate() {
-        let DynamicKind::Event { .. } = &od.kind else {
-            continue;
-        };
-        // A reactionless event never attaches (the insert-arm attaches skip
-        // it too), so it gets no fire fn — one fn per attached event, the
-        // M15 contract.
-        if od.reaction.is_none() {
-            continue;
-        }
-        let body = gen_tredec_item_handler_expr(
-            module, od.expr, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
-            hepta_for, octo_for, nono_for, dec_for, undec_for, dodec_for, tredec_for,
-        )?;
-        let fire = syn::Ident::new(
-            &format!("fire_f{}_d{}", tredec_for.body.get(), odi),
-            Span::call_site(),
-        );
-        fire_fns.push(quote! {
-            /// Per-item dispatch glue for a tredecuply-nested-list event (M46,
-            /// per-item¹³): capture the event payload, re-evaluate ALL THIRTEEN
-            /// sources — the outer through `self`, the inner through the
-            /// live outer item, the L3 through the live inner item, the L4
-            /// through the live cube item, the L5 through the live quad
-            /// item, the L6 through the live penta item, the L7 through the
-            /// live hexa item, the L8 through the live hepta item, the L9
-            /// through the live octo item, the L10 through the live nono
-            /// item, the L11 through the live dec item, the L12 through the
-            /// live undec item, the L13 through the live dodec item —
-            /// substitute every
-            /// item/index into the handler body, and flush through the
-            /// checked front — the per-item-tredec analogue of the body fire
-            /// fns; a stale index tredec returns, and a non-converging
-            /// schedule reports the typed `CycleError` (LIG-E401) instead of
-            /// panicking inside the event.
-            pub fn #fire(&mut self, h: &mut dyn Host, outer_index: usize, inner_index: usize, cube_index: usize, quad_index: usize, penta_index: usize, hexa_index: usize, hepta_index: usize, octo_index: usize, nono_index: usize, dec_index: usize, undec_index: usize, dodec_index: usize, index: usize, ev: &::lig_runtime::EvData) -> Result<(), ::lig_runtime::CycleError> {
-                self.ev = ev.clone();
-                let outer_items: ::alloc::vec::Vec<#outer_ty_lit> =
-                    ::core::clone::Clone::clone(&(#outer_src));
-                let Some(outer_item) = outer_items.get(outer_index) else {
-                    return Ok(());
-                };
-                let outer_index = outer_index as i64;
-                let outer_item = outer_item.clone();
-                let inner_items: ::alloc::vec::Vec<#inner_ty_lit> =
-                    ::core::clone::Clone::clone(&(#inner_fire_src));
-                let Some(inner_item) = inner_items.get(inner_index) else {
-                    return Ok(());
-                };
-                let inner_index = inner_index as i64;
-                let inner_item = inner_item.clone();
-                let cube_items: ::alloc::vec::Vec<#cube_ty_lit> =
-                    ::core::clone::Clone::clone(&(#cube_fire_src));
-                let Some(cube_item) = cube_items.get(cube_index) else {
-                    return Ok(());
-                };
-                let cube_index = cube_index as i64;
-                let cube_item = cube_item.clone();
-                let quad_items: ::alloc::vec::Vec<#quad_ty_lit> =
-                    ::core::clone::Clone::clone(&(#quad_fire_src));
-                let Some(quad_item) = quad_items.get(quad_index) else {
-                    return Ok(());
-                };
-                let quad_index = quad_index as i64;
-                let quad_item = quad_item.clone();
-                let penta_items: ::alloc::vec::Vec<#penta_ty_lit> =
-                    ::core::clone::Clone::clone(&(#penta_fire_src));
-                let Some(penta_item) = penta_items.get(penta_index) else {
-                    return Ok(());
-                };
-                let penta_index = penta_index as i64;
-                let penta_item = penta_item.clone();
-                let hexa_items: ::alloc::vec::Vec<#hexa_ty_lit> =
-                    ::core::clone::Clone::clone(&(#hexa_fire_src));
-                let Some(hexa_item) = hexa_items.get(hexa_index) else {
-                    return Ok(());
-                };
-                let hexa_index = hexa_index as i64;
-                let hexa_item = hexa_item.clone();
-                let hepta_items: ::alloc::vec::Vec<#hepta_ty_lit> =
-                    ::core::clone::Clone::clone(&(#hepta_fire_src));
-                let Some(hepta_item) = hepta_items.get(hepta_index) else {
-                    return Ok(());
-                };
-                let hepta_index = hepta_index as i64;
-                let hepta_item = hepta_item.clone();
-                let octo_items: ::alloc::vec::Vec<#octo_ty_lit> =
-                    ::core::clone::Clone::clone(&(#octo_fire_src));
-                let Some(octo_item) = octo_items.get(octo_index) else {
-                    return Ok(());
-                };
-                let octo_index = octo_index as i64;
-                let octo_item = octo_item.clone();
-                let nono_items: ::alloc::vec::Vec<#nono_ty_lit> =
-                    ::core::clone::Clone::clone(&(#nono_fire_src));
-                let Some(nono_item) = nono_items.get(nono_index) else {
-                    return Ok(());
-                };
-                let nono_index = nono_index as i64;
-                let nono_item = nono_item.clone();
-                let dec_items: ::alloc::vec::Vec<#dec_ty_lit> =
-                    ::core::clone::Clone::clone(&(#dec_fire_src));
-                let Some(dec_item) = dec_items.get(dec_index) else {
-                    return Ok(());
-                };
-                let dec_index = dec_index as i64;
-                let dec_item = dec_item.clone();
-                let undec_items: ::alloc::vec::Vec<#undec_ty_lit> =
-                    ::core::clone::Clone::clone(&(#undec_fire_src));
-                let Some(undec_item) = undec_items.get(undec_index) else {
-                    return Ok(());
-                };
-                let undec_index = undec_index as i64;
-                let undec_item = undec_item.clone();
-                let dodec_items: ::alloc::vec::Vec<#dodec_ty_lit> =
-                    ::core::clone::Clone::clone(&(#dodec_fire_src));
-                let Some(dodec_item) = dodec_items.get(dodec_index) else {
-                    return Ok(());
-                };
-                let dodec_index = dodec_index as i64;
-                let dodec_item = dodec_item.clone();
-                let items: ::alloc::vec::Vec<#tredec_ty_lit> =
-                    ::core::clone::Clone::clone(&(#tredec_src));
-                let Some(item) = items.get(index) else {
-                    return Ok(());
-                };
-                let index = index as i64;
-                #body;
-                ::lig_runtime::flush_checked(self, h)
-            }
-        });
-    }
-    Ok((free_fns, fire_fns))
-}
-
-/// The per-item dodec-list arm (M45, the dodecuply-nested zone of the E118
-/// discipline): one For dynamic on the UNDEC body, emitted INSIDE the undec
-/// replay — the M44 arm one level deeper. The L12 list mounts per
-/// inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item —
-/// the dodec reconcile addresses the UNDEC ITEM fragment's own list table
-/// (`ensure_list` resolves the L12 For's branch anchor on the undec body's
-/// numbering; each undec item is its own `Fragment`), so the per-item-dodec
-/// state is the fragment-per-item itself: one outer index, one inner index,
-/// one cube index, one quad index, one penta index, one hexa index, one
-/// hepta index, one octo index, one nono index, one dec index, one undec
-/// index, one inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-
-/// inner index, no parallel store (the recursive teardown disposes the L12
-/// table with the undec item). The L12 body's own scalar binds and events
-/// admit (the binds re-apply per replay pass through the dodec apply — the
-/// M44 bind discipline one level deeper; the L12 events attach ONCE per
-/// fresh inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner
-/// item at the dodec insert arm, the M15 attach discipline eleven levels
-/// deeper). The replay call site is ONE commit in the undec apply
-/// (`dodec_commits` — the caller folds it into `apply_item_f{undec_body}`),
-/// so the replay contexts (keyed, unkeyed, composed) cannot drift — the
-/// M27/M28/M30/M36/M37/M38/M39/M41/M42/M43/M44 single-mechanism discipline.
-/// Since
-/// M46 the L12 body's OWN nested list admits too (the tredec arm — the L13
-/// list mounts per dodec item inside the dodec replay); a list on the L13
-/// body keeps the fail-closed discipline.
-///
-/// Returns the dodec free fns (the L12 reconcile/apply/key trio, module-level
-/// like the body's own apply fn) and the dodec fire fns (one per L12 event
-/// dynamic — index-DODEC-addressed dispatch: outer index, inner index, cube
-/// index, quad index, penta index, hexa index, hepta index, octo index,
-/// nono index, dec index, undec index,
-/// inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner index).
-///
-/// # Errors
-/// Fail-closed on every shape the arm cannot address: state-reading L12
-/// sources/binds/keys (the state→per-item fan-out is the M14 boundary), L12
-/// sources other than the undec item binding (the backend lattice types
-/// the item-bound list only), a list on the L12 body (per-item¹³ keeps the
-/// fail-closed discipline), structural dynamics inside the L12 body, and any
-/// deeper fragment below it (the boundary moves, it does not disappear).
-fn emit_item_dodec_list_arm(
-    module: &ViewModule,
-    frags: &[FragInfo],
-    prefix: &str,
-    outer_for: &lig_ir::fragment::ForIr,
-    inner_for: &lig_ir::fragment::ForIr,
-    cube_for: &lig_ir::fragment::ForIr,
-    quad_for: &lig_ir::fragment::ForIr,
-    penta_for: &lig_ir::fragment::ForIr,
-    hexa_for: &lig_ir::fragment::ForIr,
-    hepta_for: &lig_ir::fragment::ForIr,
-    octo_for: &lig_ir::fragment::ForIr,
-    nono_for: &lig_ir::fragment::ForIr,
-    dec_for: &lig_ir::fragment::ForIr,
-    undec_for: &lig_ir::fragment::ForIr,
-    dodec_for: &lig_ir::fragment::ForIr,
-    outer_item_ty: &Ty,
-    inner_item_ty: &Ty,
-    cube_item_ty: &Ty,
-    quad_item_ty: &Ty,
-    penta_item_ty: &Ty,
-    hexa_item_ty: &Ty,
-    hepta_item_ty: &Ty,
-    octo_item_ty: &Ty,
-    nono_item_ty: &Ty,
-    dec_item_ty: &Ty,
-    undec_item_ty: &Ty,
-    di: usize,
-    dodec_commits: &mut Vec<proc_macro2::TokenStream>,
-) -> Result<(Vec<proc_macro2::TokenStream>, Vec<proc_macro2::TokenStream>), CodegenError> {
-    if expr_reads_state(module.exprs.get(dodec_for.source)) {
-        return Err(CodegenError::Unsupported(
-            "state-reading dodecuply-nested-list sources need the state-to-per-item fan-out \
-             (the M14 per-item slot-bind boundary) — keep the source item-bound",
-        ));
-    }
-    if let Some(key_id) = dodec_for.key
-        && expr_reads_state(module.exprs.get(key_id))
-    {
-        return Err(CodegenError::Unsupported(
-            "state-reading dodecuply-nested-list keys need the state-to-per-item fan-out \
-             (the M14 per-item slot-bind boundary) — keep the key item-bound",
-        ));
-    }
-    // The L12 item type: the source reads the undec item binding directly
-    // (`each={z}`), so its element type IS the undec item's element type.
-    let dodec_item_ty: Ty = match module.exprs.get(dodec_for.source) {
-        lig_ir::expr::Expr::Local(l) if *l == undec_for.item => match undec_item_ty {
-            Ty::List(inner) => (**inner).clone(),
-            _ => {
-                return Err(CodegenError::Unsupported(
-                    "the dodecuply-nested list source must lower to a list — the undec \
-                     item's element type carries the L12 item type",
-                ));
-            }
-        },
-        _ => {
-            return Err(CodegenError::Unsupported(
-                "the dodecuply-nested list source must read the undec item binding directly \
-                 (item-bound lists only — the backend lattice types the item's element \
-                 list; state-reading sources keep the M14 boundary)",
-            ));
-        }
-    };
-    let undec_body = &module.fragments[undec_for.body.get() as usize];
-    let Some(dodec_slot) = branch_slot_of_dynamic(undec_body, di as u32) else {
-        return Err(CodegenError::Unsupported(
-            "dodecuply-nested dynamic carries no branch anchor slot",
-        ));
-    };
-    let Some(dodec_info) = frags.iter().find(|f| f.id == dodec_for.body) else {
-        return Err(CodegenError::Unsupported(
-            "dodecuply-nested body missing from the component tree",
-        ));
-    };
-    let dodec_body = &module.fragments[dodec_for.body.get() as usize];
-    // M46: the L12 body's own nested list bodies admit (the tredec arm —
-    // emitted in the dynamics loop below); any OTHER fragment below the
-    // L12 body keeps the structural denial — the boundary moves, it does
-    // not disappear.
-    let dodec_sublists: Vec<FragmentId> = dodec_body
-        .dynamics
-        .iter()
-        .filter_map(|d| match &d.kind {
-            DynamicKind::For(f) => Some(f.body),
-            _ => None,
-        })
-        .collect();
-    if dodec_body
-        .children
-        .iter()
-        .any(|c| !dodec_sublists.contains(c))
-    {
-        return Err(CodegenError::Unsupported(
-            "structural content inside dodecuply-nested list bodies is not admitted — \
-             per-item composition beyond the L12 body's own surface is the \
-             foundation follow-up",
-        ));
-    }
-    // Validate + compile the L12 body's OWN surface: scalar binds and events
-    // admit; since M46 the body's OWN nested list admits (the tredec arm —
-    // the L13 list mounts per dodec item inside the dodec replay); anything
-    // structural keeps the fail-closed discipline — a list on the L13 body
-    // is the per-item¹⁴ boundary, the rest is the M28 structural backstop.
-    let mut binds: Vec<proc_macro2::TokenStream> = Vec::new();
-    // M46: the tredec reconcile's commit rides the DODEC apply — the replay
-    // loop's fan-out re-runs it per dodec item per pass (the M30 commit
-    // discipline, one list deeper).
-    let mut tredec_commits: Vec<proc_macro2::TokenStream> = Vec::new();
-    let mut tredec_free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
-    let mut tredec_fire_fns: Vec<proc_macro2::TokenStream> = Vec::new();
-    for (odi, od) in dodec_body.dynamics.iter().enumerate() {
-        match &od.kind {
-            DynamicKind::Text
-            | DynamicKind::Class
-            | DynamicKind::Attr { .. }
-            | DynamicKind::StyleProp { .. }
-            | DynamicKind::Style => {
-                if expr_reads_state(module.exprs.get(od.expr)) {
-                    return Err(CodegenError::Unsupported(
-                        "state-reading binds inside dodecuply-nested list bodies need the \
-                         state-to-per-item fan-out (the M14 per-item slot-bind \
-                         boundary)",
-                    ));
-                }
-                if let Some(ts) = dodec_bind_commit(
-                    module, od, odi, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
-                    hepta_for, octo_for, nono_for, dec_for, undec_for, dodec_for,
-                )? {
-                    binds.push(ts);
-                }
-            }
-            DynamicKind::Event { .. } => {}
-            DynamicKind::For(tredec_for) => {
-                let (fns, fires) = emit_item_tredec_list_arm(
-                    module,
-                    frags,
-                    prefix,
-                    outer_for,
-                    inner_for,
-                    cube_for,
-                    quad_for,
-                    penta_for,
-                    hexa_for,
-                    hepta_for,
-                    octo_for,
-                    nono_for,
-                    dec_for,
-                    undec_for,
-                    dodec_for,
-                    tredec_for,
-                    outer_item_ty,
-                    inner_item_ty,
-                    cube_item_ty,
-                    quad_item_ty,
-                    penta_item_ty,
-                    hexa_item_ty,
-                    hepta_item_ty,
-                    octo_item_ty,
-                    nono_item_ty,
-                    dec_item_ty,
-                    undec_item_ty,
-                    &dodec_item_ty,
-                    odi,
-                    &mut tredec_commits,
-                )?;
-                tredec_free_fns.extend(fns);
-                tredec_fire_fns.extend(fires);
-            }
-            DynamicKind::If(_)
-            | DynamicKind::Component(_)
-            | DynamicKind::Slot { .. }
-            | DynamicKind::Html
-            | DynamicKind::Ref
-            | DynamicKind::Children
-            | DynamicKind::PropPass { .. } => {
-                return Err(CodegenError::Unsupported(
-                    "structural dynamics inside dodecuply-nested list bodies are not \
-                     admitted — per-item composition beyond the L12 body's own surface \
-                     keeps the fail-closed discipline",
-                ));
-            }
-        }
-    }
-    let dodec_tpl = tpl_ident(prefix, dodec_info.template_id);
-    let dodec_holes = hole_ident(prefix, dodec_info.id.get() as usize);
-    let dodec_branches = branch_ident(prefix, dodec_info.id.get() as usize);
-    let outer_ty_lit: syn::Type = syn::parse_str(&ty_name(outer_item_ty)).expect("valid item type");
-    let inner_ty_lit: syn::Type = syn::parse_str(&ty_name(inner_item_ty)).expect("valid item type");
-    let cube_ty_lit: syn::Type = syn::parse_str(&ty_name(cube_item_ty)).expect("valid item type");
-    let quad_ty_lit: syn::Type = syn::parse_str(&ty_name(quad_item_ty)).expect("valid item type");
-    let penta_ty_lit: syn::Type = syn::parse_str(&ty_name(penta_item_ty)).expect("valid item type");
-    let hexa_ty_lit: syn::Type = syn::parse_str(&ty_name(hexa_item_ty)).expect("valid item type");
-    let hepta_ty_lit: syn::Type = syn::parse_str(&ty_name(hepta_item_ty)).expect("valid item type");
-    let octo_ty_lit: syn::Type = syn::parse_str(&ty_name(octo_item_ty)).expect("valid item type");
-    let nono_ty_lit: syn::Type = syn::parse_str(&ty_name(nono_item_ty)).expect("valid item type");
-    let dec_ty_lit: syn::Type = syn::parse_str(&ty_name(dec_item_ty)).expect("valid item type");
-    let undec_ty_lit: syn::Type = syn::parse_str(&ty_name(undec_item_ty)).expect("valid item type");
-    let dodec_ty_lit: syn::Type =
-        syn::parse_str(&ty_name(&dodec_item_ty)).expect("valid item type");
-    let apply_dodec = syn::Ident::new(
-        &format!("apply_item_f{}", dodec_for.body.get()),
-        Span::call_site(),
-    );
-    let reconcile_dodec = syn::Ident::new(
-        &format!("reconcile_item_f{}", dodec_for.body.get()),
-        Span::call_site(),
-    );
-    let key_dodec = syn::Ident::new(
-        &format!("key_of_f{}", dodec_for.body.get()),
-        Span::call_site(),
-    );
-    let dodec_src = gen_dodec_item_expr(
-        module,
-        dodec_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-        octo_for,
-        nono_for,
-        dec_for,
-        undec_for,
-        dodec_for,
-    )?;
-    let slot = dodec_slot;
-    // The per-item event attaches (M15, eleven levels deeper): one attach
-    // commit per event dynamic of the L12 body, emitted inside the dodec
-    // reconcile's INSERT arms so every fresh
-    // inner-inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item's
-    // element gets its handler record exactly once.
-    let keyed_event_attaches = item_event_attaches(module, dodec_for, &quote!(f), &quote!(index));
-    let unkeyed_event_attaches = item_event_attaches(module, dodec_for, &quote!(f), &quote!(i));
-    // The dodec free fns: reconcile + apply (+ key when keyed). The reconcile
-    // addresses the UNDEC ITEM fragment's list table (`f` — the undec
-    // replay's per-item fragment), the dodec apply re-applies the L12 binds
-    // per pass with ALL TWELVE items substituted.
-    let mut free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
-    free_fns.push(quote! {
-        fn #apply_dodec(g: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
-                        outer_item: #outer_ty_lit, outer_index: i64,
-                        inner_item: #inner_ty_lit, inner_index: i64,
-                        cube_item: #cube_ty_lit, cube_index: i64,
-                        quad_item: #quad_ty_lit, quad_index: i64,
-                        penta_item: #penta_ty_lit, penta_index: i64,
-                        hexa_item: #hexa_ty_lit, hexa_index: i64,
-                        hepta_item: #hepta_ty_lit, hepta_index: i64,
-                        octo_item: #octo_ty_lit, octo_index: i64,
-                        nono_item: #nono_ty_lit, nono_index: i64,
-                        dec_item: #dec_ty_lit, dec_index: i64,
-                        undec_item: #undec_ty_lit, undec_index: i64,
-                        item: #dodec_ty_lit, index: i64) {
-            #(#binds)*
-            #(#tredec_commits)*
-        }
-    });
-    free_fns.extend(tredec_free_fns);
-    if let Some(key_id) = dodec_for.key {
-        let key_expr = module.exprs.get(key_id);
-        let key_ty = match key_expr {
-            lig_ir::expr::Expr::Local(l) if *l == dodec_for.item => dodec_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if dodec_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == undec_for.item => undec_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if undec_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == nono_for.item => nono_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if nono_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == octo_for.item => octo_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if octo_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == hepta_for.item => hepta_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if hepta_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == hexa_for.item => hexa_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if hexa_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == penta_for.item => penta_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if penta_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == quad_for.item => quad_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if quad_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == cube_for.item => cube_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if cube_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == inner_for.item => inner_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if inner_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            lig_ir::expr::Expr::Local(l) if *l == outer_for.item => outer_item_ty.clone(),
-            lig_ir::expr::Expr::Local(l) if outer_for.index.is_some_and(|ix| ix == *l) => Ty::Int,
-            _ => codegen_ty_of(module, key_expr),
-        };
-        let raw = gen_dodec_item_expr(
-            module, key_id, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
-            hepta_for, octo_for, nono_for, dec_for, undec_for, dodec_for,
-        )?;
-        let norm = match &key_ty {
-            Ty::Str => quote!(::lig_runtime::key_hash(&(#raw))),
-            Ty::Int | Ty::Float | Ty::Bool => quote!((#raw) as u64),
-            _ => {
-                return Err(CodegenError::Unsupported(
-                    "dodecuply-nested-list key must lower to a string or number",
-                ));
-            }
-        };
-        free_fns.push(quote! {
-            fn #key_dodec(outer_item: #outer_ty_lit, outer_index: i64,
-                          inner_item: #inner_ty_lit, inner_index: i64,
-                          cube_item: #cube_ty_lit, cube_index: i64,
-                          quad_item: #quad_ty_lit, quad_index: i64,
-                          penta_item: #penta_ty_lit, penta_index: i64,
-                          hexa_item: #hexa_ty_lit, hexa_index: i64,
-                          hepta_item: #hepta_ty_lit, hepta_index: i64,
-                          octo_item: #octo_ty_lit, octo_index: i64,
-                          nono_item: #nono_ty_lit, nono_index: i64,
-                          dec_item: #dec_ty_lit, dec_index: i64,
-                          undec_item: #undec_ty_lit, undec_index: i64,
-                          item: #dodec_ty_lit, index: i64) -> u64 {
-                #norm
-            }
-        });
-    }
-    if dodec_for.key.is_some() {
-        free_fns.push(quote! {
-            fn #reconcile_dodec(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
-                                outer_item: #outer_ty_lit, outer_index: i64,
-                                inner_item: #inner_ty_lit, inner_index: i64,
-                                cube_item: #cube_ty_lit, cube_index: i64,
-                                quad_item: #quad_ty_lit, quad_index: i64,
-                                penta_item: #penta_ty_lit, penta_index: i64,
-                                hexa_item: #hexa_ty_lit, hexa_index: i64,
-                                hepta_item: #hepta_ty_lit, hepta_index: i64,
-                                octo_item: #octo_ty_lit, octo_index: i64,
-                                nono_item: #nono_ty_lit, nono_index: i64,
-                                dec_item: #dec_ty_lit, dec_index: i64,
-                                undec_item: #undec_ty_lit, undec_index: i64) {
-                let slot: usize = #slot;
-                let items: ::alloc::vec::Vec<#dodec_ty_lit> =
-                    ::core::clone::Clone::clone(&(#dodec_src));
-                let old_len = f.list_len(slot);
-                let mut old_keys: ::alloc::vec::Vec<u64> =
-                    ::alloc::vec::Vec::with_capacity(old_len);
-                for i in 0..old_len {
-                    old_keys.push(f.list_key(slot, i).unwrap_or(u64::MAX));
-                }
-                let mut new_keys: ::alloc::vec::Vec<u64> =
-                    ::alloc::vec::Vec::with_capacity(items.len());
-                for (i, it) in items.iter().enumerate() {
-                    new_keys.push(#key_dodec(
-                        outer_item.clone(),
-                        outer_index,
-                        inner_item.clone(),
-                        inner_index,
-                        cube_item.clone(),
-                        cube_index,
-                        quad_item.clone(),
-                        quad_index,
-                        penta_item.clone(),
-                        penta_index,
-                        hexa_item.clone(),
-                        hexa_index,
-                        hepta_item.clone(),
-                        hepta_index,
-                        octo_item.clone(),
-                        octo_index,
-                        nono_item.clone(),
-                        nono_index,
-                        dec_item.clone(),
-                        dec_index,
-                        undec_item.clone(),
-                        undec_index,
-                        it.clone(),
-                        i as i64,
-                    ));
-                }
-                for step in ::lig_runtime::plan_keyed(&old_keys, &new_keys) {
-                    match step {
-                        ::lig_runtime::SeqOp::Remove { index } => {
-                            f.list_remove(h, slot, index);
-                        }
-                        ::lig_runtime::SeqOp::Move { from, to } => {
-                            f.list_move(h, slot, from, to);
-                        }
-                        ::lig_runtime::SeqOp::Insert { key, index } => {
-                            f.list_insert(
-                                h,
-                                slot,
-                                index,
-                                key,
-                                #dodec_tpl,
-                                #dodec_holes,
-                                #dodec_branches,
-                            );
-                            #keyed_event_attaches
-                        }
-                    }
-                }
-                for (i, it) in items.iter().enumerate() {
-                    if let Some(g) = f.list_item_mut(slot, i) {
-                        #apply_dodec(
-                            g,
-                            h,
-                            outer_item.clone(),
-                            outer_index,
-                            inner_item.clone(),
-                            inner_index,
-                            cube_item.clone(),
-                            cube_index,
-                            quad_item.clone(),
-                            quad_index,
-                            penta_item.clone(),
-                            penta_index,
-                            hexa_item.clone(),
-                            hexa_index,
-                            hepta_item.clone(),
-                            hepta_index,
-                            octo_item.clone(),
-                            octo_index,
-                            nono_item.clone(),
-                            nono_index,
-                            dec_item.clone(),
-                            dec_index,
-                            undec_item.clone(),
-                            undec_index,
-                            it.clone(),
-                            i as i64,
-                        );
-                    }
-                }
-            }
-        });
-    } else {
-        free_fns.push(quote! {
-            fn #reconcile_dodec(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
-                                outer_item: #outer_ty_lit, outer_index: i64,
-                                inner_item: #inner_ty_lit, inner_index: i64,
-                                cube_item: #cube_ty_lit, cube_index: i64,
-                                quad_item: #quad_ty_lit, quad_index: i64,
-                                penta_item: #penta_ty_lit, penta_index: i64,
-                                hexa_item: #hexa_ty_lit, hexa_index: i64,
-                                hepta_item: #hepta_ty_lit, hepta_index: i64,
-                                octo_item: #octo_ty_lit, octo_index: i64,
-                                nono_item: #nono_ty_lit, nono_index: i64,
-                                dec_item: #dec_ty_lit, dec_index: i64,
-                                undec_item: #undec_ty_lit, undec_index: i64) {
-                let slot: usize = #slot;
-                let items: ::alloc::vec::Vec<#dodec_ty_lit> =
-                    ::core::clone::Clone::clone(&(#dodec_src));
-                let old = f.list_len(slot);
-                let common = old.min(items.len());
-                for i in common..items.len() {
-                    f.list_insert(
-                        h,
-                        slot,
-                        i,
-                        i as u64,
-                        #dodec_tpl,
-                        #dodec_holes,
-                        #dodec_branches,
-                    );
-                    #unkeyed_event_attaches
-                }
-                for i in (common..old).rev() {
-                    f.list_remove(h, slot, i);
-                }
-                for (i, it) in items.iter().enumerate() {
-                    if let Some(g) = f.list_item_mut(slot, i) {
-                        #apply_dodec(
-                            g,
-                            h,
-                            outer_item.clone(),
-                            outer_index,
-                            inner_item.clone(),
-                            inner_index,
-                            cube_item.clone(),
-                            cube_index,
-                            quad_item.clone(),
-                            quad_index,
-                            penta_item.clone(),
-                            penta_index,
-                            hexa_item.clone(),
-                            hexa_index,
-                            hepta_item.clone(),
-                            hepta_index,
-                            octo_item.clone(),
-                            octo_index,
-                            nono_item.clone(),
-                            nono_index,
-                            dec_item.clone(),
-                            dec_index,
-                            undec_item.clone(),
-                            undec_index,
-                            it.clone(),
-                            i as i64,
-                        );
-                    }
-                }
-            }
-        });
-    }
-    // The replay commit: the dodec reconcile rides the UNDEC apply — the
-    // replay loop's fan-out re-runs it per undec item per pass (the M30
-    // commit discipline, ten lists deeper). The undec apply's own
-    // `item`/`index` params ARE the undec level's bindings — they feed the
-    // dodec reconcile's `undec_item`/`undec_index` params.
-    dodec_commits.push(quote! {
-        #reconcile_dodec(g, h, outer_item.clone(), outer_index, inner_item.clone(), inner_index, cube_item.clone(), cube_index, quad_item.clone(), quad_index, penta_item.clone(), penta_index, hexa_item.clone(), hexa_index, hepta_item.clone(), hepta_index, octo_item.clone(), octo_index, nono_item.clone(), nono_index, dec_item.clone(), dec_index, item.clone(), index);
-    });
-    // The dodec fire fns: one per event dynamic of the L12 body. Each captures
-    // the payload, re-evaluates ALL TWELVE sources — the outer source through
-    // `self`, the inner source through the live outer item, the L3 source
-    // through the live inner item, the L4 source through the live cube item,
-    // the L5 source through the live quad item, the L6 source through the
-    // live penta item, the L7 source through the live hexa item, the L8
-    // source through the live hepta item, the L10 source through the live
-    // octo item, the L11 source through the live undec item —
-    // substitutes every item/index into the handler body, and flushes
-    // through the checked front (a stale index dodec is a no-op; a
-    // non-converging schedule reports the typed `CycleError`).
-    let mut fire_fns: Vec<proc_macro2::TokenStream> = Vec::new();
-    let outer_src = gen_expr(module, outer_for.source)?;
-    let inner_fire_src = gen_nested_item_expr(module, inner_for.source, outer_for, inner_for)?;
-    let cube_fire_src =
-        gen_cube_item_expr(module, cube_for.source, outer_for, inner_for, cube_for)?;
-    let quad_fire_src = gen_quad_item_expr(
-        module,
-        quad_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-    )?;
-    let penta_fire_src = gen_penta_item_expr(
-        module,
-        penta_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-    )?;
-    let hexa_fire_src = gen_hexa_item_expr(
-        module,
-        hexa_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-    )?;
-    let hepta_fire_src = gen_hepta_item_expr(
-        module,
-        hepta_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-    )?;
-    let octo_fire_src = gen_octo_item_expr(
-        module,
-        octo_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-        octo_for,
-    )?;
-    let nono_fire_src = gen_nono_item_expr(
-        module,
-        nono_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-        octo_for,
-        nono_for,
-    )?;
-    let dec_fire_src = gen_dec_item_expr(
-        module,
-        dec_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-        octo_for,
-        nono_for,
-        dec_for,
-    )?;
-    let undec_fire_src = gen_undec_item_expr(
-        module,
-        undec_for.source,
-        outer_for,
-        inner_for,
-        cube_for,
-        quad_for,
-        penta_for,
-        hexa_for,
-        hepta_for,
-        octo_for,
-        nono_for,
-        dec_for,
-        undec_for,
-    )?;
-    for (odi, od) in dodec_body.dynamics.iter().enumerate() {
-        let DynamicKind::Event { .. } = &od.kind else {
-            continue;
-        };
-        // A reactionless event never attaches (the insert-arm attaches skip
-        // it too), so it gets no fire fn — one fn per attached event, the
-        // M15 contract.
-        if od.reaction.is_none() {
-            continue;
-        }
-        let body = gen_dodec_item_handler_expr(
-            module, od.expr, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for,
-            hepta_for, octo_for, nono_for, dec_for, undec_for, dodec_for,
-        )?;
-        let fire = syn::Ident::new(
-            &format!("fire_f{}_d{}", dodec_for.body.get(), odi),
-            Span::call_site(),
-        );
-        fire_fns.push(quote! {
-            /// Per-item dispatch glue for a dodecuply-nested-list event (M45,
-            /// per-item¹²): capture the event payload, re-evaluate ALL TWELVE
-            /// sources — the outer through `self`, the inner through the
-            /// live outer item, the L3 through the live inner item, the L4
-            /// through the live cube item, the L5 through the live quad
-            /// item, the L6 through the live penta item, the L7 through the
-            /// live hexa item, the L8 through the live hepta item, the L9
-            /// through the live octo item, the L10 through the live nono
-            /// item, the L11 through the live dec item, the L12 through the
-            /// live undec item —
-            /// substitute every
-            /// item/index into the handler body, and flush through the
-            /// checked front — the per-item-dodec analogue of the body fire
-            /// fns; a stale index dodec returns, and a non-converging
-            /// schedule reports the typed `CycleError` (LIG-E401) instead of
-            /// panicking inside the event.
-            pub fn #fire(&mut self, h: &mut dyn Host, outer_index: usize, inner_index: usize, cube_index: usize, quad_index: usize, penta_index: usize, hexa_index: usize, hepta_index: usize, octo_index: usize, nono_index: usize, dec_index: usize, undec_index: usize, index: usize, ev: &::lig_runtime::EvData) -> Result<(), ::lig_runtime::CycleError> {
-                self.ev = ev.clone();
-                let outer_items: ::alloc::vec::Vec<#outer_ty_lit> =
-                    ::core::clone::Clone::clone(&(#outer_src));
-                let Some(outer_item) = outer_items.get(outer_index) else {
-                    return Ok(());
-                };
-                let outer_index = outer_index as i64;
-                let outer_item = outer_item.clone();
-                let inner_items: ::alloc::vec::Vec<#inner_ty_lit> =
-                    ::core::clone::Clone::clone(&(#inner_fire_src));
-                let Some(inner_item) = inner_items.get(inner_index) else {
-                    return Ok(());
-                };
-                let inner_index = inner_index as i64;
-                let inner_item = inner_item.clone();
-                let cube_items: ::alloc::vec::Vec<#cube_ty_lit> =
-                    ::core::clone::Clone::clone(&(#cube_fire_src));
-                let Some(cube_item) = cube_items.get(cube_index) else {
-                    return Ok(());
-                };
-                let cube_index = cube_index as i64;
-                let cube_item = cube_item.clone();
-                let quad_items: ::alloc::vec::Vec<#quad_ty_lit> =
-                    ::core::clone::Clone::clone(&(#quad_fire_src));
-                let Some(quad_item) = quad_items.get(quad_index) else {
-                    return Ok(());
-                };
-                let quad_index = quad_index as i64;
-                let quad_item = quad_item.clone();
-                let penta_items: ::alloc::vec::Vec<#penta_ty_lit> =
-                    ::core::clone::Clone::clone(&(#penta_fire_src));
-                let Some(penta_item) = penta_items.get(penta_index) else {
-                    return Ok(());
-                };
-                let penta_index = penta_index as i64;
-                let penta_item = penta_item.clone();
-                let hexa_items: ::alloc::vec::Vec<#hexa_ty_lit> =
-                    ::core::clone::Clone::clone(&(#hexa_fire_src));
-                let Some(hexa_item) = hexa_items.get(hexa_index) else {
-                    return Ok(());
-                };
-                let hexa_index = hexa_index as i64;
-                let hexa_item = hexa_item.clone();
-                let hepta_items: ::alloc::vec::Vec<#hepta_ty_lit> =
-                    ::core::clone::Clone::clone(&(#hepta_fire_src));
-                let Some(hepta_item) = hepta_items.get(hepta_index) else {
-                    return Ok(());
-                };
-                let hepta_index = hepta_index as i64;
-                let hepta_item = hepta_item.clone();
-                let octo_items: ::alloc::vec::Vec<#octo_ty_lit> =
-                    ::core::clone::Clone::clone(&(#octo_fire_src));
-                let Some(octo_item) = octo_items.get(octo_index) else {
-                    return Ok(());
-                };
-                let octo_index = octo_index as i64;
-                let octo_item = octo_item.clone();
-                let nono_items: ::alloc::vec::Vec<#nono_ty_lit> =
-                    ::core::clone::Clone::clone(&(#nono_fire_src));
-                let Some(nono_item) = nono_items.get(nono_index) else {
-                    return Ok(());
-                };
-                let nono_index = nono_index as i64;
-                let nono_item = nono_item.clone();
-                let dec_items: ::alloc::vec::Vec<#dec_ty_lit> =
-                    ::core::clone::Clone::clone(&(#dec_fire_src));
-                let Some(dec_item) = dec_items.get(dec_index) else {
-                    return Ok(());
-                };
-                let dec_index = dec_index as i64;
-                let dec_item = dec_item.clone();
-                let undec_items: ::alloc::vec::Vec<#undec_ty_lit> =
-                    ::core::clone::Clone::clone(&(#undec_fire_src));
-                let Some(undec_item) = undec_items.get(undec_index) else {
-                    return Ok(());
-                };
-                let undec_index = undec_index as i64;
-                let undec_item = undec_item.clone();
-                let items: ::alloc::vec::Vec<#dodec_ty_lit> =
-                    ::core::clone::Clone::clone(&(#dodec_src));
-                let Some(item) = items.get(index) else {
-                    return Ok(());
-                };
-                let index = index as i64;
-                #body;
-                ::lig_runtime::flush_checked(self, h)
-            }
-        });
-    }
-    fire_fns.extend(tredec_fire_fns);
-    Ok((free_fns, fire_fns))
-}
-
 /// The per-item undec-list arm (M44, the undecuply-nested zone of the E118
-/// discipline): one For dynamic on the DEC body, emitted INSIDE the dec
+/// discipline): one For dynamic on the NONO body, emitted INSIDE the dec
 /// replay — the M43 arm one level deeper. The L11 list mounts per
 /// inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item — the undec
 /// reconcile addresses the DEC ITEM fragment's own list table
@@ -11944,10 +10385,7 @@ fn emit_item_dodec_list_arm(
 /// call site is ONE commit in the dec apply (`undec_commits` — the caller
 /// folds it into `apply_item_f{dec_body}`), so the replay contexts (keyed,
 /// unkeyed, composed) cannot drift — the
-/// M27/M28/M30/M36/M37/M38/M39/M41/M43 single-mechanism discipline. Since
-/// M45 the L11 body's OWN nested list admits too (the dodec arm — the L12
-/// list mounts per undec item inside the undec replay); a list on the L12
-/// body keeps the fail-closed discipline.
+/// M27/M28/M30/M36/M37/M38/M39/M41/M43 single-mechanism discipline.
 ///
 /// Returns the undec free fns (the L11 reconcile/apply/key trio, module-level
 /// like the body's own apply fn) and the undec fire fns (one per L11 event
@@ -12037,10 +10475,10 @@ fn emit_item_undec_list_arm(
         ));
     };
     let undec_body = &module.fragments[undec_for.body.get() as usize];
-    // M45: the L11 body's own nested list bodies admit (the dodec arm —
-    // emitted in the dynamics loop below); any OTHER fragment below the
-    // L11 body keeps the structural denial — the boundary moves, it does
-    // not disappear.
+    // M44: the L11 body's own nested list bodies would be the per-item¹²
+    // shape (denied precisely in the dynamics loop below); any OTHER
+    // fragment below the L11 body keeps the structural denial — the
+    // boundary moves, it does not disappear.
     let undec_sublists: Vec<FragmentId> = undec_body
         .dynamics
         .iter()
@@ -12061,17 +10499,10 @@ fn emit_item_undec_list_arm(
         ));
     }
     // Validate + compile the L11 body's OWN surface: scalar binds and events
-    // admit; since M45 the body's OWN nested list admits (the dodec arm —
-    // the L12 list mounts per undec item inside the undec replay); anything
-    // structural keeps the fail-closed discipline — a list on the L12 body
-    // is the per-item¹³ boundary, the rest is the M28 structural backstop.
+    // admit; ANYTHING structural keeps the fail-closed discipline — a list
+    // on the L11 body is the per-item¹² boundary, the rest is the M28
+    // structural backstop.
     let mut binds: Vec<proc_macro2::TokenStream> = Vec::new();
-    // M45: the dodec reconcile's commit rides the UNDEC apply — the replay
-    // loop's fan-out re-runs it per undec item per pass (the M30 commit
-    // discipline, one list deeper).
-    let mut dodec_commits: Vec<proc_macro2::TokenStream> = Vec::new();
-    let mut dodec_free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
-    let mut dodec_fire_fns: Vec<proc_macro2::TokenStream> = Vec::new();
     for (odi, od) in undec_body.dynamics.iter().enumerate() {
         match &od.kind {
             DynamicKind::Text
@@ -12094,39 +10525,11 @@ fn emit_item_undec_list_arm(
                 }
             }
             DynamicKind::Event { .. } => {}
-            DynamicKind::For(dodec_for) => {
-                let (fns, fires) = emit_item_dodec_list_arm(
-                    module,
-                    frags,
-                    prefix,
-                    outer_for,
-                    inner_for,
-                    cube_for,
-                    quad_for,
-                    penta_for,
-                    hexa_for,
-                    hepta_for,
-                    octo_for,
-                    nono_for,
-                    dec_for,
-                    undec_for,
-                    dodec_for,
-                    outer_item_ty,
-                    inner_item_ty,
-                    cube_item_ty,
-                    quad_item_ty,
-                    penta_item_ty,
-                    hexa_item_ty,
-                    hepta_item_ty,
-                    octo_item_ty,
-                    nono_item_ty,
-                    dec_item_ty,
-                    &undec_item_ty,
-                    odi,
-                    &mut dodec_commits,
-                )?;
-                dodec_free_fns.extend(fns);
-                dodec_fire_fns.extend(fires);
+            DynamicKind::For(_) => {
+                return Err(CodegenError::Unsupported(
+                    "a list on the undecuply-nested body (per-item¹²) keeps the \
+                     fail-closed discipline — the boundary moves, it does not disappear",
+                ));
             }
             DynamicKind::If(_)
             | DynamicKind::Component(_)
@@ -12212,10 +10615,8 @@ fn emit_item_undec_list_arm(
                         dec_item: #dec_ty_lit, dec_index: i64,
                         item: #undec_ty_lit, index: i64) {
             #(#binds)*
-            #(#dodec_commits)*
         }
     });
-    free_fns.extend(dodec_free_fns);
     if let Some(key_id) = undec_for.key {
         let key_expr = module.exprs.get(key_id);
         let key_ty = match key_expr {
@@ -12442,7 +10843,7 @@ fn emit_item_undec_list_arm(
             }
         });
     }
-    // The replay commit: the undec reconcile rides the DEC apply — the
+    // The replay commit: the undec reconcile rides the NONO apply — the
     // replay loop's fan-out re-runs it per dec item per pass (the M30
     // commit discipline, eight lists deeper). The dec apply's own
     // `item`/`index` params ARE the dec level's bindings — they feed the
@@ -12660,7 +11061,6 @@ fn emit_item_undec_list_arm(
             }
         });
     }
-    fire_fns.extend(dodec_fire_fns);
     Ok((free_fns, fire_fns))
 }
 
@@ -14335,8 +12735,6 @@ fn gen_item_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -14348,8 +12746,6 @@ fn gen_item_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -14379,8 +12775,6 @@ fn gen_item_handler_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: true,
             clone_outer: false,
             clone_inner: false,
@@ -14392,8 +12786,6 @@ fn gen_item_handler_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -14425,8 +12817,6 @@ fn gen_nested_item_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -14438,8 +12828,6 @@ fn gen_nested_item_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -14469,8 +12857,6 @@ fn gen_nested_item_handler_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: false,
@@ -14482,8 +12868,6 @@ fn gen_nested_item_handler_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -14518,8 +12902,6 @@ fn gen_cube_item_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -14531,8 +12913,6 @@ fn gen_cube_item_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -14563,8 +12943,6 @@ fn gen_cube_item_handler_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -14576,8 +12954,6 @@ fn gen_cube_item_handler_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -14614,8 +12990,6 @@ fn gen_quad_item_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -14627,8 +13001,6 @@ fn gen_quad_item_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -14660,8 +13032,6 @@ fn gen_quad_item_handler_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -14673,8 +13043,6 @@ fn gen_quad_item_handler_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -14713,8 +13081,6 @@ fn gen_penta_item_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -14726,8 +13092,6 @@ fn gen_penta_item_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -14760,8 +13124,6 @@ fn gen_penta_item_handler_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -14773,8 +13135,6 @@ fn gen_penta_item_handler_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -14814,8 +13174,6 @@ fn gen_hexa_item_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -14827,8 +13185,6 @@ fn gen_hexa_item_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -14862,8 +13218,6 @@ fn gen_hexa_item_handler_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -14875,8 +13229,6 @@ fn gen_hexa_item_handler_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -14918,8 +13270,6 @@ fn gen_hepta_item_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -14931,8 +13281,6 @@ fn gen_hepta_item_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -14967,8 +13315,6 @@ fn gen_hepta_item_handler_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -14980,8 +13326,6 @@ fn gen_hepta_item_handler_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -15127,8 +13471,6 @@ fn gen_octo_item_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -15140,8 +13482,6 @@ fn gen_octo_item_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -15177,8 +13517,6 @@ fn gen_octo_item_handler_expr(
             octo_scope: None,
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -15190,8 +13528,6 @@ fn gen_octo_item_handler_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -15521,239 +13857,6 @@ fn undec_bind_commit(
     })
 }
 
-/// One dodecuply-nested-list bind commit for the per-item dodec-list arm
-/// (M44): the L11 body's scalar dynamics addressed on the
-/// inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item's fragment
-/// (`g`), with all eleven item/index pairs substituted — the body's commit
-/// shapes, ten borrow levels deeper.
-fn dodec_bind_commit(
-    module: &ViewModule,
-    d: &lig_ir::fragment::DynamicIr,
-    di: usize,
-    outer_for: &lig_ir::fragment::ForIr,
-    inner_for: &lig_ir::fragment::ForIr,
-    cube_for: &lig_ir::fragment::ForIr,
-    quad_for: &lig_ir::fragment::ForIr,
-    penta_for: &lig_ir::fragment::ForIr,
-    hexa_for: &lig_ir::fragment::ForIr,
-    hepta_for: &lig_ir::fragment::ForIr,
-    octo_for: &lig_ir::fragment::ForIr,
-    nono_for: &lig_ir::fragment::ForIr,
-    dec_for: &lig_ir::fragment::ForIr,
-    undec_for: &lig_ir::fragment::ForIr,
-    dodec_for: &lig_ir::fragment::ForIr,
-) -> Result<Option<proc_macro2::TokenStream>, CodegenError> {
-    let v = gen_dodec_item_expr(
-        module, d.expr, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for, hepta_for,
-        octo_for, nono_for, dec_for, undec_for, dodec_for,
-    )?;
-    Ok(match &d.kind {
-        DynamicKind::Text => {
-            // The ten item bindings are the apply fns' `String` params
-            // (deref coerces at `&str`); the index bindings are `i64` and
-            // must stringify; parent-state reads follow their undeclared type
-            // (and are denied upstream — the L11 surface is item-scoped).
-            let is_str = match module.exprs.get(d.expr) {
-                lig_ir::expr::Expr::Local(l)
-                    if *l == dodec_for.item
-                        || *l == undec_for.item
-                        || *l == dec_for.item
-                        || *l == nono_for.item
-                        || *l == octo_for.item
-                        || *l == hepta_for.item
-                        || *l == hexa_for.item
-                        || *l == penta_for.item
-                        || *l == quad_for.item
-                        || *l == cube_for.item
-                        || *l == inner_for.item
-                        || *l == outer_for.item =>
-                {
-                    true
-                }
-                lig_ir::expr::Expr::Local(l) if dodec_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if undec_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if dec_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if nono_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if octo_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if hepta_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if hexa_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if penta_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if quad_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if cube_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if inner_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if outer_for.index.is_some_and(|ix| ix == *l) => false,
-                other => matches!(
-                    codegen_ty_of(module, other),
-                    Ty::Str | Ty::List(_) | Ty::Bool
-                ),
-            };
-            if is_str {
-                Some(quote! { g.set_text(h, #di, &(#v)); })
-            } else {
-                Some(quote! {
-                    {
-                        let mut buf = [0u8; 20];
-                        g.set_text(h, #di, ::lig_runtime::format_i64(&mut buf, #v));
-                    }
-                })
-            }
-        }
-        DynamicKind::Class => Some(quote! { g.set_class(h, #di, Some(&(#v))); }),
-        DynamicKind::Attr { key } => {
-            let key_lit = syn::LitStr::new(module.strings.get(*key), Span::call_site());
-            let is_str = matches!(
-                codegen_ty_of(module, module.exprs.get(d.expr)),
-                Ty::Str | Ty::List(_) | Ty::Bool
-            );
-            if is_str {
-                Some(quote! {
-                    g.set_attr(h, #di, #key_lit, Some(::lig_runtime::AttrVal::Str(&(#v))));
-                })
-            } else {
-                Some(quote! {
-                    g.set_attr(
-                        h,
-                        #di,
-                        #key_lit,
-                        Some(::lig_runtime::AttrVal::Num((#v) as f64)),
-                    );
-                })
-            }
-        }
-        DynamicKind::StyleProp { prop } => {
-            let prop_id = prop.get();
-            Some(quote! {
-                g.set_style_dyn(h, #di, &[(#prop_id, ::lig_runtime::PropVal::Raw(&(#v)))]);
-            })
-        }
-        DynamicKind::Style => {
-            // ADR-0049: the whole-style bind re-applies per replay pass —
-            // the value IS the style text (§8.1), applied wholesale.
-            Some(quote! { g.set_style_str(h, #di, &(#v)); })
-        }
-        _ => None,
-    })
-}
-
-/// One tredecuply-nested-list bind commit for the per-item tredec-list arm
-/// (M44): the L11 body's scalar dynamics addressed on the
-/// inner-inner-inner-inner-inner-inner-inner-inner-inner-inner item's fragment
-/// (`g`), with all eleven item/index pairs substituted — the body's commit
-/// shapes, ten borrow levels deeper.
-fn tredec_bind_commit(
-    module: &ViewModule,
-    d: &lig_ir::fragment::DynamicIr,
-    di: usize,
-    outer_for: &lig_ir::fragment::ForIr,
-    inner_for: &lig_ir::fragment::ForIr,
-    cube_for: &lig_ir::fragment::ForIr,
-    quad_for: &lig_ir::fragment::ForIr,
-    penta_for: &lig_ir::fragment::ForIr,
-    hexa_for: &lig_ir::fragment::ForIr,
-    hepta_for: &lig_ir::fragment::ForIr,
-    octo_for: &lig_ir::fragment::ForIr,
-    nono_for: &lig_ir::fragment::ForIr,
-    dec_for: &lig_ir::fragment::ForIr,
-    undec_for: &lig_ir::fragment::ForIr,
-    dodec_for: &lig_ir::fragment::ForIr,
-    tredec_for: &lig_ir::fragment::ForIr,
-) -> Result<Option<proc_macro2::TokenStream>, CodegenError> {
-    let v = gen_tredec_item_expr(
-        module, d.expr, outer_for, inner_for, cube_for, quad_for, penta_for, hexa_for, hepta_for,
-        octo_for, nono_for, dec_for, undec_for, dodec_for, tredec_for,
-    )?;
-    Ok(match &d.kind {
-        DynamicKind::Text => {
-            // The ten item bindings are the apply fns' `String` params
-            // (deref coerces at `&str`); the index bindings are `i64` and
-            // must stringify; parent-state reads follow their dodeclared type
-            // (and are denied upstream — the L11 surface is item-scoped).
-            let is_str = match module.exprs.get(d.expr) {
-                lig_ir::expr::Expr::Local(l)
-                    if *l == tredec_for.item
-                        || *l == dodec_for.item
-                        || *l == undec_for.item
-                        || *l == dec_for.item
-                        || *l == nono_for.item
-                        || *l == octo_for.item
-                        || *l == hepta_for.item
-                        || *l == hexa_for.item
-                        || *l == penta_for.item
-                        || *l == quad_for.item
-                        || *l == cube_for.item
-                        || *l == inner_for.item
-                        || *l == outer_for.item =>
-                {
-                    true
-                }
-                lig_ir::expr::Expr::Local(l) if tredec_for.index.is_some_and(|ix| ix == *l) => {
-                    false
-                }
-                lig_ir::expr::Expr::Local(l) if dodec_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if undec_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if dec_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if nono_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if octo_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if hepta_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if hexa_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if penta_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if quad_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if cube_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if inner_for.index.is_some_and(|ix| ix == *l) => false,
-                lig_ir::expr::Expr::Local(l) if outer_for.index.is_some_and(|ix| ix == *l) => false,
-                other => matches!(
-                    codegen_ty_of(module, other),
-                    Ty::Str | Ty::List(_) | Ty::Bool
-                ),
-            };
-            if is_str {
-                Some(quote! { g.set_text(h, #di, &(#v)); })
-            } else {
-                Some(quote! {
-                    {
-                        let mut buf = [0u8; 20];
-                        g.set_text(h, #di, ::lig_runtime::format_i64(&mut buf, #v));
-                    }
-                })
-            }
-        }
-        DynamicKind::Class => Some(quote! { g.set_class(h, #di, Some(&(#v))); }),
-        DynamicKind::Attr { key } => {
-            let key_lit = syn::LitStr::new(module.strings.get(*key), Span::call_site());
-            let is_str = matches!(
-                codegen_ty_of(module, module.exprs.get(d.expr)),
-                Ty::Str | Ty::List(_) | Ty::Bool
-            );
-            if is_str {
-                Some(quote! {
-                    g.set_attr(h, #di, #key_lit, Some(::lig_runtime::AttrVal::Str(&(#v))));
-                })
-            } else {
-                Some(quote! {
-                    g.set_attr(
-                        h,
-                        #di,
-                        #key_lit,
-                        Some(::lig_runtime::AttrVal::Num((#v) as f64)),
-                    );
-                })
-            }
-        }
-        DynamicKind::StyleProp { prop } => {
-            let prop_id = prop.get();
-            Some(quote! {
-                g.set_style_dyn(h, #di, &[(#prop_id, ::lig_runtime::PropVal::Raw(&(#v)))]);
-            })
-        }
-        DynamicKind::Style => {
-            // ADR-0049: the whole-style bind re-applies per replay pass —
-            // the value IS the style text (§8.1), applied wholesale.
-            Some(quote! { g.set_style_str(h, #di, &(#v)); })
-        }
-        _ => None,
-    })
-}
-
 /// `gen_expr` with ALL NINE list scopes resolved (M42, per-item⁹): the
 /// nono body's binds see the L9 list's `item`/`index` params, the L8 list's
 /// `octo_item`/`octo_index` params, the L7 list's
@@ -15794,8 +13897,6 @@ fn gen_nono_item_expr(
             octo_scope: Some((octo_for.item, octo_for.index)),
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -15807,8 +13908,6 @@ fn gen_nono_item_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -15845,8 +13944,6 @@ fn gen_nono_item_handler_expr(
             octo_scope: Some((octo_for.item, octo_for.index)),
             nono_scope: None,
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -15858,8 +13955,6 @@ fn gen_nono_item_handler_expr(
             clone_octo: true,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -15907,8 +14002,6 @@ fn gen_dec_item_expr(
             octo_scope: Some((octo_for.item, octo_for.index)),
             nono_scope: Some((nono_for.item, nono_for.index)),
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: false,
             clone_outer: false,
             clone_inner: false,
@@ -15920,8 +14013,6 @@ fn gen_dec_item_expr(
             clone_octo: false,
             clone_nono: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SParams,
         },
     )
@@ -15959,8 +14050,6 @@ fn gen_dec_item_handler_expr(
             octo_scope: Some((octo_for.item, octo_for.index)),
             nono_scope: Some((nono_for.item, nono_for.index)),
             dec_scope: None,
-            undec_scope: None,
-            tredec_scope: None,
             clone_item: true,
             clone_outer: true,
             clone_inner: true,
@@ -15972,8 +14061,6 @@ fn gen_dec_item_handler_expr(
             clone_octo: true,
             clone_nono: true,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             state_recv: StateRecv::SelfField,
         },
     )
@@ -16022,8 +14109,6 @@ fn gen_undec_item_expr(
             hepta_scope: Some((hepta_for.item, hepta_for.index)),
             octo_scope: Some((octo_for.item, octo_for.index)),
             dec_scope: Some((dec_for.item, dec_for.index)),
-            undec_scope: None,
-            tredec_scope: None,
             nono_scope: Some((nono_for.item, nono_for.index)),
             clone_item: false,
             clone_outer: false,
@@ -16035,8 +14120,6 @@ fn gen_undec_item_expr(
             clone_hepta: false,
             clone_octo: false,
             clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
             clone_nono: false,
             state_recv: StateRecv::SParams,
         },
@@ -16075,8 +14158,6 @@ fn gen_undec_item_handler_expr(
             hepta_scope: Some((hepta_for.item, hepta_for.index)),
             octo_scope: Some((octo_for.item, octo_for.index)),
             dec_scope: Some((dec_for.item, dec_for.index)),
-            undec_scope: None,
-            tredec_scope: None,
             nono_scope: Some((nono_for.item, nono_for.index)),
             clone_item: true,
             clone_outer: true,
@@ -16088,248 +14169,6 @@ fn gen_undec_item_handler_expr(
             clone_hepta: true,
             clone_octo: true,
             clone_dec: true,
-            clone_undec: false,
-            clone_tredec: false,
-            clone_nono: true,
-            state_recv: StateRecv::SelfField,
-        },
-    )
-}
-
-/// `gen_expr` with ALL ELEVEN list scopes resolved (M44, per-item¹²): the
-/// dodec body's binds see the L11 list's `item`/`index` params, the L10 list's
-/// `undec_item`/`undec_index` params, the L9 list's
-/// `nono_item`/`nono_index` params, the L8 list's
-/// `octo_item`/`octo_index` params, the L7 list's
-/// `hepta_item`/`hepta_index` params, the L6 list's
-/// `hexa_item`/`hexa_index` params, the L5 list's `penta_item`/`penta_index`
-/// params, the L4 list's `quad_item`/`quad_index` params, the L3 list's
-/// `cube_item`/`cube_index` params, the middle list's
-/// `inner_item`/`inner_index` params, and the enclosing list's
-/// `outer_item`/`outer_index` params — the L11 source, binds and keys close
-/// over all ten enclosing items (the per-item-dodec surface). Parent state
-/// reads take the replay's `s_<field>` params (state-reading L11 surface is
-/// denied upstream).
-fn gen_dodec_item_expr(
-    module: &ViewModule,
-    id: ExprId,
-    outer_for: &lig_ir::fragment::ForIr,
-    inner_for: &lig_ir::fragment::ForIr,
-    cube_for: &lig_ir::fragment::ForIr,
-    quad_for: &lig_ir::fragment::ForIr,
-    penta_for: &lig_ir::fragment::ForIr,
-    hexa_for: &lig_ir::fragment::ForIr,
-    hepta_for: &lig_ir::fragment::ForIr,
-    octo_for: &lig_ir::fragment::ForIr,
-    nono_for: &lig_ir::fragment::ForIr,
-    dec_for: &lig_ir::fragment::ForIr,
-    undec_for: &lig_ir::fragment::ForIr,
-    dodec_for: &lig_ir::fragment::ForIr,
-) -> Result<proc_macro2::TokenStream, CodegenError> {
-    gen_expr_ctx(
-        module,
-        id,
-        &ExprCtx {
-            item_scope: Some((dodec_for.item, dodec_for.index)),
-            outer_scope: Some((outer_for.item, outer_for.index)),
-            inner_scope: Some((inner_for.item, inner_for.index)),
-            cube_scope: Some((cube_for.item, cube_for.index)),
-            quad_scope: Some((quad_for.item, quad_for.index)),
-            penta_scope: Some((penta_for.item, penta_for.index)),
-            hexa_scope: Some((hexa_for.item, hexa_for.index)),
-            hepta_scope: Some((hepta_for.item, hepta_for.index)),
-            octo_scope: Some((octo_for.item, octo_for.index)),
-            dec_scope: Some((dec_for.item, dec_for.index)),
-            undec_scope: Some((undec_for.item, undec_for.index)),
-            tredec_scope: None,
-            nono_scope: Some((nono_for.item, nono_for.index)),
-            clone_item: false,
-            clone_outer: false,
-            clone_inner: false,
-            clone_cube: false,
-            clone_quad: false,
-            clone_penta: false,
-            clone_hexa: false,
-            clone_hepta: false,
-            clone_octo: false,
-            clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
-            clone_nono: false,
-            state_recv: StateRecv::SParams,
-        },
-    )
-}
-
-/// `gen_expr` for a DODEC per-item HANDLER body (M44): all ten scopes
-/// substitute at every nesting level on the `self` receiver, every item
-/// clones per reference (a handler may read any of them twice).
-fn gen_dodec_item_handler_expr(
-    module: &ViewModule,
-    id: ExprId,
-    outer_for: &lig_ir::fragment::ForIr,
-    inner_for: &lig_ir::fragment::ForIr,
-    cube_for: &lig_ir::fragment::ForIr,
-    quad_for: &lig_ir::fragment::ForIr,
-    penta_for: &lig_ir::fragment::ForIr,
-    hexa_for: &lig_ir::fragment::ForIr,
-    hepta_for: &lig_ir::fragment::ForIr,
-    octo_for: &lig_ir::fragment::ForIr,
-    nono_for: &lig_ir::fragment::ForIr,
-    dec_for: &lig_ir::fragment::ForIr,
-    undec_for: &lig_ir::fragment::ForIr,
-    dodec_for: &lig_ir::fragment::ForIr,
-) -> Result<proc_macro2::TokenStream, CodegenError> {
-    gen_expr_ctx(
-        module,
-        id,
-        &ExprCtx {
-            item_scope: Some((dodec_for.item, dodec_for.index)),
-            outer_scope: Some((outer_for.item, outer_for.index)),
-            inner_scope: Some((inner_for.item, inner_for.index)),
-            cube_scope: Some((cube_for.item, cube_for.index)),
-            quad_scope: Some((quad_for.item, quad_for.index)),
-            penta_scope: Some((penta_for.item, penta_for.index)),
-            hexa_scope: Some((hexa_for.item, hexa_for.index)),
-            hepta_scope: Some((hepta_for.item, hepta_for.index)),
-            octo_scope: Some((octo_for.item, octo_for.index)),
-            dec_scope: Some((dec_for.item, dec_for.index)),
-            undec_scope: Some((undec_for.item, undec_for.index)),
-            tredec_scope: None,
-            nono_scope: Some((nono_for.item, nono_for.index)),
-            clone_item: true,
-            clone_outer: true,
-            clone_inner: true,
-            clone_cube: true,
-            clone_quad: true,
-            clone_penta: true,
-            clone_hexa: true,
-            clone_hepta: true,
-            clone_octo: true,
-            clone_dec: true,
-            clone_undec: true,
-            clone_tredec: false,
-            clone_nono: true,
-            state_recv: StateRecv::SelfField,
-        },
-    )
-}
-
-/// `gen_expr` with ALL ELEVEN list scopes resolved (M44, per-item¹²): the
-/// tredec body's binds see the L11 list's `item`/`index` params, the L10 list's
-/// `dodec_item`/`dodec_index` params, the L9 list's
-/// `nono_item`/`nono_index` params, the L8 list's
-/// `octo_item`/`octo_index` params, the L7 list's
-/// `hepta_item`/`hepta_index` params, the L6 list's
-/// `hexa_item`/`hexa_index` params, the L5 list's `penta_item`/`penta_index`
-/// params, the L4 list's `quad_item`/`quad_index` params, the L3 list's
-/// `cube_item`/`cube_index` params, the middle list's
-/// `inner_item`/`inner_index` params, and the enclosing list's
-/// `outer_item`/`outer_index` params — the L11 source, binds and keys close
-/// over all ten enclosing items (the per-item-tredec surface). Parent state
-/// reads take the replay's `s_<field>` params (state-reading L11 surface is
-/// denied upstream).
-fn gen_tredec_item_expr(
-    module: &ViewModule,
-    id: ExprId,
-    outer_for: &lig_ir::fragment::ForIr,
-    inner_for: &lig_ir::fragment::ForIr,
-    cube_for: &lig_ir::fragment::ForIr,
-    quad_for: &lig_ir::fragment::ForIr,
-    penta_for: &lig_ir::fragment::ForIr,
-    hexa_for: &lig_ir::fragment::ForIr,
-    hepta_for: &lig_ir::fragment::ForIr,
-    octo_for: &lig_ir::fragment::ForIr,
-    nono_for: &lig_ir::fragment::ForIr,
-    dec_for: &lig_ir::fragment::ForIr,
-    undec_for: &lig_ir::fragment::ForIr,
-    dodec_for: &lig_ir::fragment::ForIr,
-    tredec_for: &lig_ir::fragment::ForIr,
-) -> Result<proc_macro2::TokenStream, CodegenError> {
-    gen_expr_ctx(
-        module,
-        id,
-        &ExprCtx {
-            item_scope: Some((tredec_for.item, tredec_for.index)),
-            outer_scope: Some((outer_for.item, outer_for.index)),
-            inner_scope: Some((inner_for.item, inner_for.index)),
-            cube_scope: Some((cube_for.item, cube_for.index)),
-            quad_scope: Some((quad_for.item, quad_for.index)),
-            penta_scope: Some((penta_for.item, penta_for.index)),
-            hexa_scope: Some((hexa_for.item, hexa_for.index)),
-            hepta_scope: Some((hepta_for.item, hepta_for.index)),
-            octo_scope: Some((octo_for.item, octo_for.index)),
-            dec_scope: Some((dec_for.item, dec_for.index)),
-            undec_scope: Some((undec_for.item, undec_for.index)),
-            tredec_scope: Some((dodec_for.item, dodec_for.index)),
-            nono_scope: Some((nono_for.item, nono_for.index)),
-            clone_item: false,
-            clone_outer: false,
-            clone_inner: false,
-            clone_cube: false,
-            clone_quad: false,
-            clone_penta: false,
-            clone_hexa: false,
-            clone_hepta: false,
-            clone_octo: false,
-            clone_dec: false,
-            clone_undec: false,
-            clone_tredec: false,
-            clone_nono: false,
-            state_recv: StateRecv::SParams,
-        },
-    )
-}
-
-/// `gen_expr` for a TREDEC per-item HANDLER body (M44): all ten scopes
-/// substitute at every nesting level on the `self` receiver, every item
-/// clones per reference (a handler may read any of them twice).
-fn gen_tredec_item_handler_expr(
-    module: &ViewModule,
-    id: ExprId,
-    outer_for: &lig_ir::fragment::ForIr,
-    inner_for: &lig_ir::fragment::ForIr,
-    cube_for: &lig_ir::fragment::ForIr,
-    quad_for: &lig_ir::fragment::ForIr,
-    penta_for: &lig_ir::fragment::ForIr,
-    hexa_for: &lig_ir::fragment::ForIr,
-    hepta_for: &lig_ir::fragment::ForIr,
-    octo_for: &lig_ir::fragment::ForIr,
-    nono_for: &lig_ir::fragment::ForIr,
-    dec_for: &lig_ir::fragment::ForIr,
-    undec_for: &lig_ir::fragment::ForIr,
-    dodec_for: &lig_ir::fragment::ForIr,
-    tredec_for: &lig_ir::fragment::ForIr,
-) -> Result<proc_macro2::TokenStream, CodegenError> {
-    gen_expr_ctx(
-        module,
-        id,
-        &ExprCtx {
-            item_scope: Some((tredec_for.item, tredec_for.index)),
-            outer_scope: Some((outer_for.item, outer_for.index)),
-            inner_scope: Some((inner_for.item, inner_for.index)),
-            cube_scope: Some((cube_for.item, cube_for.index)),
-            quad_scope: Some((quad_for.item, quad_for.index)),
-            penta_scope: Some((penta_for.item, penta_for.index)),
-            hexa_scope: Some((hexa_for.item, hexa_for.index)),
-            hepta_scope: Some((hepta_for.item, hepta_for.index)),
-            octo_scope: Some((octo_for.item, octo_for.index)),
-            dec_scope: Some((dec_for.item, dec_for.index)),
-            undec_scope: Some((undec_for.item, undec_for.index)),
-            tredec_scope: Some((dodec_for.item, dodec_for.index)),
-            nono_scope: Some((nono_for.item, nono_for.index)),
-            clone_item: true,
-            clone_outer: true,
-            clone_inner: true,
-            clone_cube: true,
-            clone_quad: true,
-            clone_penta: true,
-            clone_hexa: true,
-            clone_hepta: true,
-            clone_octo: true,
-            clone_dec: true,
-            clone_undec: true,
-            clone_tredec: true,
             clone_nono: true,
             state_recv: StateRecv::SelfField,
         },
