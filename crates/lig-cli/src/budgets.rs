@@ -341,6 +341,7 @@ fn samples_for(name: &str) -> usize {
         | "codegen_for_event_octo"
         | "codegen_for_event_nono"
         | "codegen_for_event_dec"
+        | "codegen_for_event_undec"
         | "codegen_branch_fill_child"
         | "codegen_branch_fill_reactive"
         | "codegen_branch_fill_attr"
@@ -504,6 +505,11 @@ fn for_event_nono_source(root: &Path) -> String {
 
 fn for_event_dec_source(root: &Path) -> String {
     let path = root.join("fixtures/conformance/for-event-dec/input.solid.tsx");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+fn for_event_undec_source(root: &Path) -> String {
+    let path = root.join("fixtures/conformance/for-event-undec/input.solid.tsx");
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
@@ -912,6 +918,14 @@ fn measure(name: &str, root: &Path) -> f64 {
                 black_box(u);
             })
         }
+        "codegen_for_event_undec" => {
+            let src = for_event_undec_source(root);
+            let m = lig_parse_solid::lower_module(&src, "for-event-undec.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
         "codegen_branch_fill_child" => {
             let src = branch_fill_child_source(root);
             let m = lig_parse_solid::lower_module(&src, "branch-fill-child.tsx").expect("lower");
@@ -1127,6 +1141,7 @@ const REGISTRY: &[&str] = &[
     "codegen_for_event_octo",
     "codegen_for_event_nono",
     "codegen_for_event_dec",
+    "codegen_for_event_undec",
     "codegen_branch_fill_child",
     "codegen_branch_fill_reactive",
     "codegen_branch_fill_attr",
@@ -1347,9 +1362,10 @@ mod tests {
         // codegen_for_event_hepta, the octo-list zone lifts with
         // codegen_for_event_octo, the nono-list zone lifts with
         // codegen_for_event_nono, the dec-list zone lifts with
-        // codegen_for_event_dec, and the event lift adds
+        // codegen_for_event_dec, the undec-list zone lifts with
+        // codegen_for_event_undec, and the event lift adds
         // codegen_branch_fill_event), all named, no dupes.
-        assert_eq!(REGISTRY.len(), 48);
+        assert_eq!(REGISTRY.len(), 49);
         let mut sorted: Vec<_> = REGISTRY.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
