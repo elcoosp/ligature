@@ -443,3 +443,23 @@ name = "codegen_for_event_undec"
 metric = "time"
 budget = 45000.0
 note = "M44 reference median 8716.63 µs (lig budgets, release, Linux x86_64; the undec reconcile + apply + key trio and the index-undec fire fn ride generate_module); ≈5.2× headroom"
+
+# M45 (per-item¹²): the dodec-list codegen workload — the L12 reconcile
+# called from the undec replay, the L12 keyed plan on the undec item
+# fragment's own list table, and the index-dodec fire fns ride
+# generate_module.
+[[budget]]
+name = "codegen_for_event_dodec"
+metric = "time"
+budget = 55000.0
+note = "M45 reference median 10100.81 µs (lig budgets, release, Linux x86_64; the dodec reconcile + apply + key trio and the index-dodec fire fn ride generate_module); ≈5.4× headroom"
+
+# M46 (per-item¹³): the tredec-list codegen workload — the L13 reconcile
+# called from the dodec replay, the L13 keyed plan on the dodec item
+# fragment's own list table, and the index-tredec fire fns ride
+# generate_module.
+[[budget]]
+name = "codegen_for_event_tredec"
+metric = "time"
+budget = 65000.0
+note = "M46 reference median 11768.24 µs (lig budgets, release, Linux x86_64; the tredec reconcile + apply + key trio and the index-tredec fire fn ride generate_module); ≈5.5× headroom"
