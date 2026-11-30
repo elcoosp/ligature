@@ -1,0 +1,1100 @@
+{
+  "version": 5,
+  "frontend": "solid",
+  "source_files": [
+    {
+      "id": 0,
+      "path": "for-event-undec.tsx",
+      "hash": 9704537861726445120
+    }
+  ],
+  "strings": {
+    "entries": [
+      "",
+      "Undec",
+      "alpha",
+      "b",
+      "beta",
+      "div",
+      "em",
+      "g",
+      "groups",
+      "i",
+      "items_0",
+      "items_1",
+      "items_10",
+      "items_2",
+      "items_3",
+      "items_4",
+      "items_5",
+      "items_6",
+      "items_7",
+      "items_8",
+      "items_9",
+      "length",
+      "li",
+      "n",
+      "p",
+      "picked",
+      "q",
+      "s",
+      "section",
+      "setPicked",
+      "span",
+      "t",
+      "u",
+      "ul",
+      "v",
+      "w",
+      "x",
+      "y",
+      "z"
+    ]
+  },
+  "components": [
+    {
+      "name": 1,
+      "root": 0,
+      "props": []
+    }
+  ],
+  "templates": [
+    {
+      "root": {
+        "Element": {
+          "tag": 28,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 1433350434597518976
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 9,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 2345391184948195375
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 22,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 4240351038953296638
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 3,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 5152391789303973037
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 6,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 5576865117657793870
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 32,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 11056603608352718292
+    },
+    {
+      "root": "Marker",
+      "hash": 12638226782974257592
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 30,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 12795518813013977958
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 33,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 14909854904517649127
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 24,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 15602510621276729932
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 5,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 16514551371627406331
+    }
+  ],
+  "fragments": [
+    {
+      "name": 1,
+      "template": 6,
+      "dynamics": [
+        {
+          "anchor": [],
+          "kind": {
+            "For": {
+              "source": 0,
+              "item": 7,
+              "index": null,
+              "key": 1,
+              "body": 1
+            }
+          },
+          "expr": 0,
+          "reaction": 0,
+          "span": [
+            205,
+            3155
+          ]
+        }
+      ],
+      "children": [
+        1
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 10,
+      "template": 8,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "For": {
+              "source": 2,
+              "item": 27,
+              "index": null,
+              "key": 3,
+              "body": 2
+            }
+          },
+          "expr": 2,
+          "reaction": 1,
+          "span": [
+            288,
+            3121
+          ]
+        }
+      ],
+      "children": [
+        2
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 11,
+      "template": 2,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "For": {
+              "source": 4,
+              "item": 31,
+              "index": null,
+              "key": 5,
+              "body": 3
+            }
+          },
+          "expr": 4,
+          "reaction": 2,
+          "span": [
+            382,
+            3069
+          ]
+        }
+      ],
+      "children": [
+        3
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 13,
+      "template": 10,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "For": {
+              "source": 6,
+              "item": 32,
+              "index": null,
+              "key": 7,
+              "body": 4
+            }
+          },
+          "expr": 6,
+          "reaction": 3,
+          "span": [
+            495,
+            2998
+          ]
+        }
+      ],
+      "children": [
+        4
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 14,
+      "template": 9,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "For": {
+              "source": 8,
+              "item": 34,
+              "index": null,
+              "key": 9,
+              "body": 5
+            }
+          },
+          "expr": 8,
+          "reaction": 4,
+          "span": [
+            624,
+            2911
+          ]
+        }
+      ],
+      "children": [
+        5
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 15,
+      "template": 0,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "For": {
+              "source": 10,
+              "item": 23,
+              "index": null,
+              "key": 11,
+              "body": 6
+            }
+          },
+          "expr": 10,
+          "reaction": 5,
+          "span": [
+            777,
+            2800
+          ]
+        }
+      ],
+      "children": [
+        6
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 16,
+      "template": 7,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "For": {
+              "source": 12,
+              "item": 35,
+              "index": null,
+              "key": 13,
+              "body": 7
+            }
+          },
+          "expr": 12,
+          "reaction": 6,
+          "span": [
+            945,
+            2674
+          ]
+        }
+      ],
+      "children": [
+        7
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 17,
+      "template": 3,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "For": {
+              "source": 14,
+              "item": 36,
+              "index": null,
+              "key": 15,
+              "body": 8
+            }
+          },
+          "expr": 14,
+          "reaction": 7,
+          "span": [
+            1128,
+            2533
+          ]
+        }
+      ],
+      "children": [
+        8
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 18,
+      "template": 1,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "For": {
+              "source": 16,
+              "item": 37,
+              "index": null,
+              "key": 17,
+              "body": 9
+            }
+          },
+          "expr": 16,
+          "reaction": 8,
+          "span": [
+            1329,
+            2374
+          ]
+        }
+      ],
+      "children": [
+        9
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 19,
+      "template": 4,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "For": {
+              "source": 18,
+              "item": 38,
+              "index": null,
+              "key": 19,
+              "body": 10
+            }
+          },
+          "expr": 18,
+          "reaction": 9,
+          "span": [
+            1549,
+            2196
+          ]
+        }
+      ],
+      "children": [
+        10
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 20,
+      "template": 5,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "For": {
+              "source": 20,
+              "item": 26,
+              "index": null,
+              "key": 21,
+              "body": 11
+            }
+          },
+          "expr": 20,
+          "reaction": 10,
+          "span": [
+            1786,
+            2001
+          ]
+        }
+      ],
+      "children": [
+        11
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 12,
+      "template": 5,
+      "dynamics": [
+        {
+          "anchor": [],
+          "kind": {
+            "Event": {
+              "event": "click",
+              "delegate": true
+            }
+          },
+          "expr": 22,
+          "reaction": 11,
+          "span": [
+            1902,
+            1920
+          ]
+        },
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": "Text",
+          "expr": 23,
+          "reaction": 12,
+          "span": [
+            1923,
+            1924
+          ]
+        }
+      ],
+      "children": [],
+      "props": [],
+      "returns": []
+    }
+  ],
+  "exprs": {
+    "exprs": [
+      {
+        "State": 8
+      },
+      {
+        "Field": [
+          {
+            "Local": 7
+          },
+          21
+        ]
+      },
+      {
+        "Local": 7
+      },
+      {
+        "Field": [
+          {
+            "Local": 27
+          },
+          21
+        ]
+      },
+      {
+        "Local": 27
+      },
+      {
+        "Field": [
+          {
+            "Local": 31
+          },
+          21
+        ]
+      },
+      {
+        "Local": 31
+      },
+      {
+        "Field": [
+          {
+            "Local": 32
+          },
+          21
+        ]
+      },
+      {
+        "Local": 32
+      },
+      {
+        "Field": [
+          {
+            "Local": 34
+          },
+          21
+        ]
+      },
+      {
+        "Local": 34
+      },
+      {
+        "Field": [
+          {
+            "Local": 23
+          },
+          21
+        ]
+      },
+      {
+        "Local": 23
+      },
+      {
+        "Field": [
+          {
+            "Local": 35
+          },
+          21
+        ]
+      },
+      {
+        "Local": 35
+      },
+      {
+        "Field": [
+          {
+            "Local": 36
+          },
+          21
+        ]
+      },
+      {
+        "Local": 36
+      },
+      {
+        "Field": [
+          {
+            "Local": 37
+          },
+          21
+        ]
+      },
+      {
+        "Local": 37
+      },
+      {
+        "Field": [
+          {
+            "Local": 38
+          },
+          21
+        ]
+      },
+      {
+        "Local": 38
+      },
+      {
+        "Local": 26
+      },
+      {
+        "Call": [
+          0,
+          [
+            {
+              "Local": 26
+            }
+          ]
+        ]
+      },
+      {
+        "Local": 26
+      },
+      {
+        "Array": [
+          {
+            "Array": [
+              {
+                "Array": [
+                  {
+                    "Array": [
+                      {
+                        "Array": [
+                          {
+                            "Array": [
+                              {
+                                "Array": [
+                                  {
+                                    "Array": [
+                                      {
+                                        "Array": [
+                                          {
+                                            "Array": [
+                                              {
+                                                "Array": [
+                                                  {
+                                                    "Lit": {
+                                                      "Str": 2
+                                                    }
+                                                  },
+                                                  {
+                                                    "Lit": {
+                                                      "Str": 4
+                                                    }
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "Lit": {
+          "Str": 0
+        }
+      }
+    ],
+    "spans": [
+      {
+        "start": 216,
+        "end": 224
+      },
+      {
+        "start": 238,
+        "end": 246
+      },
+      {
+        "start": 299,
+        "end": 300
+      },
+      {
+        "start": 314,
+        "end": 322
+      },
+      {
+        "start": 393,
+        "end": 394
+      },
+      {
+        "start": 408,
+        "end": 416
+      },
+      {
+        "start": 506,
+        "end": 507
+      },
+      {
+        "start": 521,
+        "end": 529
+      },
+      {
+        "start": 635,
+        "end": 636
+      },
+      {
+        "start": 650,
+        "end": 658
+      },
+      {
+        "start": 788,
+        "end": 789
+      },
+      {
+        "start": 803,
+        "end": 811
+      },
+      {
+        "start": 956,
+        "end": 957
+      },
+      {
+        "start": 971,
+        "end": 979
+      },
+      {
+        "start": 1139,
+        "end": 1140
+      },
+      {
+        "start": 1154,
+        "end": 1162
+      },
+      {
+        "start": 1340,
+        "end": 1341
+      },
+      {
+        "start": 1355,
+        "end": 1363
+      },
+      {
+        "start": 1560,
+        "end": 1561
+      },
+      {
+        "start": 1575,
+        "end": 1583
+      },
+      {
+        "start": 1797,
+        "end": 1798
+      },
+      {
+        "start": 1812,
+        "end": 1813
+      },
+      {
+        "start": 1908,
+        "end": 1920
+      },
+      {
+        "start": 1923,
+        "end": 1924
+      },
+      {
+        "start": 102,
+        "end": 139
+      },
+      {
+        "start": 185,
+        "end": 187
+      }
+    ]
+  },
+  "states": [
+    {
+      "name": 8,
+      "owner": 0,
+      "kind": "signal",
+      "ty": {
+        "List": {
+          "List": {
+            "List": {
+              "List": {
+                "List": {
+                  "List": {
+                    "List": {
+                      "List": {
+                        "List": {
+                          "List": {
+                            "List": "Str"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "init": 24
+    },
+    {
+      "name": 25,
+      "owner": 0,
+      "kind": "signal",
+      "ty": "Str",
+      "init": 25
+    }
+  ],
+  "reactions": [
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [
+        8
+      ],
+      "writes": [],
+      "body": 0,
+      "owner": 0
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 2,
+      "owner": 1
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 4,
+      "owner": 2
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 6,
+      "owner": 3
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 8,
+      "owner": 4
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 10,
+      "owner": 5
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 12,
+      "owner": 6
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 14,
+      "owner": 7
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 16,
+      "owner": 8
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 18,
+      "owner": 9
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 20,
+      "owner": 10
+    },
+    {
+      "kind": {
+        "effect": {
+          "tier": "post"
+        }
+      },
+      "reads": [],
+      "writes": [
+        25
+      ],
+      "body": 22,
+      "owner": 11
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 1
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 23,
+      "owner": 11
+    }
+  ],
+  "styles": [],
+  "shapes": {
+    "shapes": []
+  },
+  "pure_fns": [
+    {
+      "name": 29,
+      "kind": {
+        "ModelFn": {
+          "target": 25
+        }
+      }
+    }
+  ],
+  "imports": [],
+  "lints": [],
+  "spans": {
+    "entries": []
+  }
+}
