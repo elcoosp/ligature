@@ -92,7 +92,10 @@ pub struct GenLinks {
     pub reactions: Vec<(u32, String)>,
     /// `(state field, generated setter fn name)`.
     pub setters: Vec<(String, String)>,
-    /// `(template id, generated static name)`.
+    /// `(template ordinal, generated static name)` — per-component ids in
+    /// [`generate_component`], remapped onto the module-global space
+    /// (component order, running index) by [`generate_module`]'s
+    /// aggregation.
     pub templates: Vec<(u32, String)>,
     /// The recorded §9.4 link table (M22): exact offsets for every reaction
     /// and template marker, sorted by [`IrLink::generated_offset`]. Recorded
@@ -684,6 +687,19 @@ fn generate_component_pieces(
                 });
                 init_fields.push(quote! { #fname: ::alloc::vec::Vec::new() });
             }
+        } else if owner_is_item_branch_leg(module, use_site.owner) {
+            // M52 per-item × per-mount instance identity: a use on a DIRECT
+            // If leg of a For body mounts per item × per mount through the
+            // item replay's branch arm (the M27 arm grows the M10 build),
+            // so the field is the M13 element shape — a `Vec<Option<Child>>`
+            // keyed per item — and the keyed plan mirrors it WITHOUT
+            // building (insert slots `None`, remove tears down, move
+            // repositions; the flip owns the build). The store starts
+            // empty: instances mount only when an item's flip is on.
+            struct_fields.push(quote! {
+                pub #fname: ::alloc::vec::Vec<::core::option::Option<#child_ty>>
+            });
+            init_fields.push(quote! { #fname: ::alloc::vec::Vec::new() });
         } else if matches!(
             ctx_of(module, &frags, &ctx_map, use_site.owner),
             Ctx::Branch { .. }
@@ -806,9 +822,9 @@ fn generate_component_pieces(
     // and ADR-0065 lifts the NESTED list-body half (the M28 inner replay's
     // shape: the squared M13 store, one outer index × one inner index).
     // The remaining deeper per-item shapes (a branch-in-item leg — whose
-    // component uses the frontends deny outright — and a cube-deeper list's
-    // body, which the per-item² store does not reach) keep the precise
-    // denial.
+    // component uses admit since M52, but whose per-item × per-mount store
+    // does not deliver fill refs yet — and a cube-deeper list's body, which
+    // the per-item² store does not reach) keep the precise denial.
     let mut bfill_refs: Vec<BFillRef> = Vec::new();
     for (ui, u) in component_uses.iter().enumerate() {
         // Per-item in the ADR-0064 sense: the use's owner sits inside some
@@ -860,13 +876,14 @@ fn generate_component_pieces(
                 if per_item && !item_slot && !nested_item_slot {
                     return Err(CodegenError::Unsupported(
                         "a ref inside a branch-in-item leg's (or a cube-deeper item \
-                         subtree's) branch-fill keeps the precise denial in v1 (a \
-                         branch-in-item leg's component uses are denied at the frontends, \
-                         and a cube-deeper list's body mounts per item³ through the cube \
-                         replay — the per-item² store does not reach it) — the direct \
-                         list-body shape rides the item-slot receiver (ADR-0064) and the \
-                         nested list-body shape rides the nested item-slot receiver \
-                         (ADR-0065)",
+                         subtree's) branch-fill keeps the precise denial in v1 (the M52 \
+                         lift admits the branch-in-item leg's component uses, but the \
+                         per-item × per-mount store does not deliver fill refs yet — its \
+                         receiver is the next mechanism; a cube-deeper list's body mounts \
+                         per item³ through the cube replay — the per-item² store does not \
+                         reach it) — the direct list-body shape rides the item-slot \
+                         receiver (ADR-0064) and the nested list-body shape rides the \
+                         nested item-slot receiver (ADR-0065)",
                     ));
                 }
                 // The per-item ref field keys per use site (the M13 store it
@@ -2058,6 +2075,9 @@ fn generate_component_pieces(
                             });
                             let body_uses =
                                 body_component_uses(module, for_ir, &component_field_map);
+                            // M52: the branch-in-item leg uses ride the
+                            // reconcile's mirrors and the apply's store params.
+                            let leg_uses = leg_component_uses(module, for_ir, &component_field_map);
                             list_methods.extend(emit_list_method(
                                 module,
                                 for_ir,
@@ -2067,6 +2087,7 @@ fn generate_component_pieces(
                                 &body_uses,
                                 &ItemRefPull::for_body(&bfill_refs, for_ir.body),
                                 &nested_families,
+                                &leg_uses,
                             )?);
                         } else {
                             // Composed list (M8 — branch-in-content and
@@ -2109,6 +2130,16 @@ fn generate_component_pieces(
                             // the call as `&mut` params.
                             let body_uses =
                                 body_component_uses(module, for_ir, &component_field_map);
+                            // M52: the branch-in-item leg uses ride the
+                            // composed call with the instance stores.
+                            let leg_uses = leg_component_uses(module, for_ir, &component_field_map);
+                            let legstore_call_args: Vec<proc_macro2::TokenStream> = leg_uses
+                                .iter()
+                                .map(|u| {
+                                    let field = syn::Ident::new(&u.field, Span::call_site());
+                                    quote! { &mut self.#field }
+                                })
+                                .collect();
                             let inst_args: Vec<proc_macro2::TokenStream> = body_uses
                                 .iter()
                                 .map(|u| {
@@ -2169,7 +2200,7 @@ fn generate_component_pieces(
                                 }
                             }
                             let call = quote! {
-                                Self::#method(h, #recv, #slot, items, #(#read_args,)* #(#inst_args,)* #(#ref_call_args,)* #(#legs_call_args,)* #(#nested_inst_args,)* #(#nested_ref_args,)*);
+                                Self::#method(h, #recv, #slot, items, #(#read_args,)* #(#inst_args,)* #(#ref_call_args,)* #(#legs_call_args,)* #(#nested_inst_args,)* #(#nested_ref_args,)* #(#legstore_call_args,)*);
                             };
                             let scoped = ctx_scope(&ctx, call);
                             run_arms.push(quote! {
@@ -2189,20 +2220,26 @@ fn generate_component_pieces(
                                 &body_uses,
                                 &ItemRefPull::for_body(&bfill_refs, for_ir.body),
                                 &nested_families,
+                                &leg_uses,
                             )?);
                         }
                         if for_ir.key.is_some() {
                             key_methods.push(emit_key_method(module, for_ir, &item_ty)?);
                         }
-                        let (apply_fns, fire_fns) = emit_item_method(
+                        let (apply_fns, fire_fns, leg_children_fns) = emit_item_method(
                             module,
                             &frags,
                             &prefix,
                             for_ir,
                             &item_ty,
                             &nested_families,
+                            &component_field_map,
                         )?;
+                        // M52: the leg uses' children fns are module-level
+                        // free fns (the per-item props re-application) — they
+                        // join the apply's free-fn set.
                         item_methods.extend(apply_fns);
+                        item_methods.extend(leg_children_fns);
                         item_fire_fns.extend(fire_fns);
                     }
                     DynamicKind::Component(c) => {
@@ -5745,6 +5782,86 @@ fn body_component_uses(
         .collect()
 }
 
+/// One component use on a DIRECT If leg of a For body (M52): the
+/// branch-in-item surface — the use mounts per item × per mount through
+/// the item replay's branch arm, and the per-item × per-mount store
+/// mirrors the keyed plan ops without building (the flip owns the build).
+struct LegUse {
+    /// The leg fragment carrying the use.
+    owner: FragmentId,
+    /// The dynamic index of the use on the leg (the leg template's
+    /// component hole).
+    di: usize,
+    /// The use-site IR (component id + bound props + slot fills).
+    ir: lig_ir::fragment::ComponentIr,
+    /// The owner-side `Vec<Option<Child>>` field name.
+    field: String,
+}
+
+/// The component uses on the DIRECT If legs of this For body (M52), in
+/// leg-then-dynamic order. Only the direct legs ride the item replay's
+/// branch arm (the M27 arm's reach); deeper fragments keep the structural
+/// denial at the leg walk.
+fn leg_component_uses(
+    module: &ViewModule,
+    for_ir: &lig_ir::fragment::ForIr,
+    field_map: &HashMap<(u32, u32), String>,
+) -> Vec<LegUse> {
+    let Some(body_frag) = module.fragments.get(for_ir.body.get() as usize) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for d in &body_frag.dynamics {
+        let DynamicKind::If(i) = &d.kind else {
+            continue;
+        };
+        for leg in core::iter::once(i.then).chain(i.else_) {
+            let Some(frag) = module.fragments.get(leg.get() as usize) else {
+                continue;
+            };
+            for (di, ld) in frag.dynamics.iter().enumerate() {
+                let DynamicKind::Component(c) = &ld.kind else {
+                    continue;
+                };
+                let field = field_map
+                    .get(&(leg.get(), di as u32))
+                    .cloned()
+                    .unwrap_or_else(|| field_name_for(module, c.component));
+                out.push(LegUse {
+                    owner: leg,
+                    di,
+                    ir: c.clone(),
+                    field,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Whether `owner` is a DIRECT If leg of a For body (M52): some fragment
+/// carries an If whose then/else is `owner`, and that host fragment is
+/// itself a For body (the item replay's branch arm is the mounting arm —
+/// the M27 arm's reach). Legs hanging anywhere else (a fill fragment, a
+/// free branch) keep their own stories.
+fn owner_is_item_branch_leg(module: &ViewModule, owner: FragmentId) -> bool {
+    module.fragments.iter().enumerate().any(|(fi, f)| {
+        f.dynamics.iter().any(|d| {
+            matches!(
+                &d.kind,
+                DynamicKind::If(i) if i.then == owner || i.else_ == Some(owner)
+            ) && module.fragments.iter().any(|g| {
+                g.dynamics.iter().any(|e| {
+                    matches!(
+                        &e.kind,
+                        DynamicKind::For(fo) if fo.body == FragmentId::new(fi as u32)
+                    )
+                })
+            })
+        })
+    })
+}
+
 /// The per-item instance stores owned by component uses inside FOR bodies
 /// of a fragment SUBTREE, sorted and deduped (M13): a branch unmount tears
 /// its whole fragment tree down — items included — so the mounting arm's
@@ -5752,7 +5869,9 @@ fn body_component_uses(
 /// dying items' component holes). ADR-0065: each store carries its shape —
 /// the flat `Vec<Option<Child>>` (direct list-body uses) or the squared
 /// `Vec<Vec<Option<Child>>>` (nested list-body uses) — so the drain walks
-/// the matching dimension.
+/// the matching dimension. M52: the branch-in-item leg stores (the
+/// `Vec<Option<Child>>` per-item × per-mount shape) drain with the same
+/// flat flavor — their instances hang inside the dying legs' holes.
 fn subtree_list_body_use_fields(
     module: &ViewModule,
     frags: &[FragInfo],
@@ -5775,6 +5894,15 @@ fn subtree_list_body_use_fields(
                 };
                 if let Some(field) = field_map.get(&(f.get(), di as u32)) {
                     out.push((field.clone(), nested));
+                }
+            }
+        } else if owner_is_item_branch_leg(module, f) {
+            for (di, d) in frag.dynamics.iter().enumerate() {
+                let DynamicKind::Component(_) = &d.kind else {
+                    continue;
+                };
+                if let Some(field) = field_map.get(&(f.get(), di as u32)) {
+                    out.push((field.clone(), false));
                 }
             }
         }
@@ -5852,6 +5980,7 @@ fn emit_item_children_fn(
     for_ir: &lig_ir::fragment::ForIr,
     item_ty: &Ty,
     use_: &BodyUse,
+    name_owner: FragmentId,
 ) -> Result<Option<proc_macro2::TokenStream>, CodegenError> {
     if use_.ir.props.is_empty() {
         return Ok(None);
@@ -5862,7 +5991,7 @@ fn emit_item_children_fn(
     let child_name = sanitize(module.strings.get(child.name));
     let child_ty = syn::Ident::new(&child_name, Span::call_site());
     let fname = syn::Ident::new(
-        &format!("children_f{}_d{}", for_ir.body.get(), use_.di),
+        &format!("children_f{}_d{}", name_owner.get(), use_.di),
         Span::call_site(),
     );
     let item_ty_lit: syn::Type = syn::parse_str(&ty_name(item_ty)).expect("valid item type");
@@ -5982,6 +6111,7 @@ fn emit_list_method(
     uses: &[BodyUse],
     item_refs: &[ItemRefPull],
     nested_families: &[NestedFamily],
+    leg_uses: &[LegUse],
 ) -> Result<Vec<proc_macro2::TokenStream>, CodegenError> {
     let src = gen_expr(module, for_ir.source)?;
     let item_ty_lit: syn::Type = syn::parse_str(&ty_name(item_ty)).expect("valid item type");
@@ -5996,6 +6126,66 @@ fn emit_list_method(
         &format!("reconcile_f{}", for_ir.body.get()),
         Span::call_site(),
     );
+    // M52: the branch-in-item leg stores mirror the keyed plan ops WITHOUT
+    // building (the item replay's branch arm owns the build — the flip):
+    // insert slots `None` (the instance mounts only when the item's flip is
+    // on), remove tears the instance down with the item, move repositions
+    // it (per-item identity survives reorders, zero rebuilds).
+    let legstore_remove_mirrors: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            quote! {
+                if let Some(inst) = self.#field.remove(index) {
+                    inst.frag.teardown(h);
+                }
+            }
+        })
+        .collect();
+    let legstore_move_mirrors: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            quote! {
+                let inst = self.#field.remove(from);
+                self.#field.insert(to, inst);
+            }
+        })
+        .collect();
+    let legstore_insert_mirrors: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            quote! { self.#field.insert(index, ::core::option::Option::None); }
+        })
+        .collect();
+    let legstore_unkeyed_remove_mirrors: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            quote! {
+                if let Some(inst) = self.#field.remove(i) {
+                    inst.frag.teardown(h);
+                }
+            }
+        })
+        .collect();
+    let legstore_unkeyed_insert_mirrors: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            quote! { self.#field.insert(i, ::core::option::Option::None); }
+        })
+        .collect();
+    // M52: the leg stores ride the replay call as `&mut` params (the flip
+    // addresses them per item through the apply).
+    let legstore_args: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            quote! { &mut self.#field }
+        })
+        .collect();
     // ADR-0065: the nested families' OUTER-dimension mirrors — the squared
     // stores (`Vec<Vec<Option<Child>>>`) and ref fields
     // (`Vec<Vec<Option<NodeId>>>`) mirror the outer plan ops (insert sizes
@@ -6304,7 +6494,7 @@ fn emit_list_method(
         .collect();
     let mut children_fns: Vec<proc_macro2::TokenStream> = Vec::new();
     for u in uses {
-        if let Some(ts) = emit_item_children_fn(module, for_ir, item_ty, u)? {
+        if let Some(ts) = emit_item_children_fn(module, for_ir, item_ty, u, for_ir.body)? {
             children_fns.push(ts);
         }
     }
@@ -6329,6 +6519,7 @@ fn emit_list_method(
                             #(#remove_mirrors)*
                             #(#nested_remove_mirrors)*
                             #(#legs_remove)*
+                            #(#legstore_remove_mirrors)*
                             self.frag.list_remove(h, slot, index);
                         }
                         ::lig_runtime::SeqOp::Move { from, to } => {
@@ -6336,6 +6527,7 @@ fn emit_list_method(
                             #(#move_mirrors)*
                             #(#nested_move_mirrors)*
                             #(#legs_move)*
+                            #(#legstore_move_mirrors)*
                         }
                         ::lig_runtime::SeqOp::Insert { key, index } => {
                             self.frag.list_insert(
@@ -6350,6 +6542,7 @@ fn emit_list_method(
                             #(#insert_mirrors)*
                             #(#nested_insert_mirrors)*
                             #(#legs_insert)*
+                            #(#legstore_insert_mirrors)*
                             #keyed_event_attaches
                         }
                     }
@@ -6357,7 +6550,7 @@ fn emit_list_method(
                 #(#read_declares)*
                 for (i, it) in items.iter().enumerate() {
                     if let Some(f) = self.frag.list_item_mut(slot, i) {
-                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)* #(#nested_apply_args,)*);
+                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)* #(#nested_apply_args,)* #(#legstore_args,)*);
                     }
                     #(#replay_arms)*
                     #(#ref_repull_arms)*
@@ -6375,18 +6568,20 @@ fn emit_list_method(
                     #(#unkeyed_insert_mirrors)*
                     #(#nested_unkeyed_insert_mirrors)*
                     #(#legs_unkeyed_insert)*
+                    #(#legstore_unkeyed_insert_mirrors)*
                     #unkeyed_event_attaches
                 }
                 for i in (common..old).rev() {
                     #(#legs_unkeyed_remove)*
                     #(#unkeyed_remove_mirrors)*
                     #(#nested_unkeyed_remove_mirrors)*
+                    #(#legstore_unkeyed_remove_mirrors)*
                     self.frag.list_remove(h, slot, i);
                 }
                 #(#read_declares)*
                 for (i, it) in items.iter().enumerate() {
                     if let Some(f) = self.frag.list_item_mut(slot, i) {
-                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)* #(#nested_apply_args,)*);
+                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)* #(#nested_apply_args,)* #(#legstore_args,)*);
                     }
                     #(#replay_arms)*
                     #(#ref_repull_arms)*
@@ -6419,6 +6614,7 @@ fn emit_list_method_composed(
     uses: &[BodyUse],
     item_refs: &[ItemRefPull],
     nested_families: &[NestedFamily],
+    leg_uses: &[LegUse],
 ) -> Result<Vec<proc_macro2::TokenStream>, CodegenError> {
     let item_ty_lit: syn::Type = syn::parse_str(&ty_name(item_ty)).expect("valid item type");
     let body_tpl = tpl_ident(prefix, body_info.template_id);
@@ -6513,6 +6709,76 @@ fn emit_list_method_composed(
             nested_apply_args.push(quote! { &mut #fname[i] });
         }
     }
+    // M52: the branch-in-item leg stores ride the composed call as `&mut`
+    // params and mirror the keyed plan ops WITHOUT building (the flip owns
+    // the build): insert slots `None`, remove tears down, move repositions.
+    let legstore_params: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            let Some(decl) = module.components.get(u.ir.component.get() as usize) else {
+                return quote! {};
+            };
+            let child_name = sanitize(module.strings.get(decl.name));
+            let child_ty = syn::Ident::new(&child_name, Span::call_site());
+            quote! {
+                #field: &mut [::core::option::Option<#child_ty>]
+            }
+        })
+        .collect();
+    let legstore_remove_mirrors: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            quote! {
+                if let Some(inst) = #field.remove(index) {
+                    inst.frag.teardown(h);
+                }
+            }
+        })
+        .collect();
+    let legstore_move_mirrors: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            quote! {
+                let inst = #field.remove(from);
+                #field.insert(to, inst);
+            }
+        })
+        .collect();
+    let legstore_insert_mirrors: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            quote! { #field.insert(index, ::core::option::Option::None); }
+        })
+        .collect();
+    let legstore_unkeyed_remove_mirrors: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            quote! {
+                if let Some(inst) = #field.remove(i) {
+                    inst.frag.teardown(h);
+                }
+            }
+        })
+        .collect();
+    let legstore_unkeyed_insert_mirrors: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            quote! { #field.insert(i, ::core::option::Option::None); }
+        })
+        .collect();
+    let legstore_args: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            quote! { &mut #field }
+        })
+        .collect();
     let reads = collect_body_reads(module, for_ir.body);
     let read_params: Vec<proc_macro2::TokenStream> = reads
         .iter()
@@ -6783,7 +7049,7 @@ fn emit_list_method_composed(
         .collect();
     let mut children_fns: Vec<proc_macro2::TokenStream> = Vec::new();
     for u in uses {
-        if let Some(ts) = emit_item_children_fn(module, for_ir, item_ty, u)? {
+        if let Some(ts) = emit_item_children_fn(module, for_ir, item_ty, u, for_ir.body)? {
             children_fns.push(ts);
         }
     }
@@ -6801,6 +7067,7 @@ fn emit_list_method_composed(
                 #(#legs_params,)*
                 #(#nested_store_params,)*
                 #(#nested_ref_params,)*
+                #(#legstore_params,)*
             ) {
                 let old_len = recv.list_len(slot);
                 let mut old_keys: ::alloc::vec::Vec<u64> = ::alloc::vec::Vec::with_capacity(old_len);
@@ -6818,6 +7085,7 @@ fn emit_list_method_composed(
                             #(#remove_mirrors)*
                             #(#nested_remove_mirrors)*
                             #(#legs_remove)*
+                            #(#legstore_remove_mirrors)*
                             recv.list_remove(h, slot, index);
                         }
                         ::lig_runtime::SeqOp::Move { from, to } => {
@@ -6825,6 +7093,7 @@ fn emit_list_method_composed(
                             #(#move_mirrors)*
                             #(#nested_move_mirrors)*
                             #(#legs_move)*
+                            #(#legstore_move_mirrors)*
                         }
                         ::lig_runtime::SeqOp::Insert { key, index } => {
                             recv.list_insert(
@@ -6839,13 +7108,14 @@ fn emit_list_method_composed(
                             #(#insert_mirrors)*
                             #(#nested_insert_mirrors)*
                             #(#legs_insert)*
+                            #(#legstore_insert_mirrors)*
                             #keyed_event_attaches
                         }
                     }
                 }
                 for (i, it) in items.iter().enumerate() {
                     if let Some(f) = recv.list_item_mut(slot, i) {
-                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)* #(#nested_apply_args,)*);
+                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)* #(#nested_apply_args,)* #(#legstore_args,)*);
                     }
                     #(#replay_arms)*
                     #(#ref_repull_arms)*
@@ -6865,6 +7135,7 @@ fn emit_list_method_composed(
                 #(#legs_params,)*
                 #(#nested_store_params,)*
                 #(#nested_ref_params,)*
+                #(#legstore_params,)*
             ) {
                 let old = recv.list_len(slot);
                 let common = old.min(items.len());
@@ -6873,17 +7144,19 @@ fn emit_list_method_composed(
                     #(#unkeyed_insert_mirrors)*
                     #(#nested_unkeyed_insert_mirrors)*
                     #(#legs_unkeyed_insert)*
+                    #(#legstore_unkeyed_insert_mirrors)*
                     #unkeyed_event_attaches
                 }
                 for i in (common..old).rev() {
                     #(#legs_unkeyed_remove)*
                     #(#unkeyed_remove_mirrors)*
                     #(#nested_unkeyed_remove_mirrors)*
+                    #(#legstore_unkeyed_remove_mirrors)*
                     recv.list_remove(h, slot, i);
                 }
                 for (i, it) in items.iter().enumerate() {
                     if let Some(f) = recv.list_item_mut(slot, i) {
-                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)* #(#nested_apply_args,)*);
+                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)* #(#nested_apply_args,)* #(#legstore_args,)*);
                     }
                     #(#replay_arms)*
                     #(#ref_repull_arms)*
@@ -7096,7 +7369,15 @@ fn emit_item_method(
     for_ir: &lig_ir::fragment::ForIr,
     item_ty: &Ty,
     nested_families: &[NestedFamily],
-) -> Result<(Vec<proc_macro2::TokenStream>, Vec<proc_macro2::TokenStream>), CodegenError> {
+    field_map: &HashMap<(u32, u32), String>,
+) -> Result<
+    (
+        Vec<proc_macro2::TokenStream>,
+        Vec<proc_macro2::TokenStream>,
+        Vec<proc_macro2::TokenStream>,
+    ),
+    CodegenError,
+> {
     let body_frag = &module.fragments[for_ir.body.get() as usize];
     let item_ty_lit: syn::Type = syn::parse_str(&ty_name(item_ty)).expect("valid item type");
     let mut item_handlers: Vec<(usize, ExprId)> = Vec::new();
@@ -7130,6 +7411,15 @@ fn emit_item_method(
     // pass the per-outer-item slices; the commit threads them by name.
     let mut family_params: Vec<proc_macro2::TokenStream> = Vec::new();
     let mut seen_family_params: HashSet<String> = HashSet::new();
+    // M52: the branch arms' per-item × per-mount store params (one
+    // `&mut Vec<Option<Child>>` per leg use site — the flip builds and
+    // stores through them) and the leg children fns (the per-item props
+    // re-application).
+    let mut legstore_params: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut seen_legstore_params: HashSet<String> = HashSet::new();
+    let mut leg_children_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut leg_helpers: Vec<proc_macro2::TokenStream> = Vec::new();
+    let leg_uses = leg_component_uses(module, for_ir, field_map);
     for (di, d) in body_frag.dynamics.iter().enumerate() {
         match &d.kind {
             DynamicKind::Text => {
@@ -7234,7 +7524,7 @@ fn emit_item_method(
                 // handler attaches at the mount, and the leg's item-bound
                 // binds re-apply per replay pass. The leg's fire fns join
                 // the body's (index-addressed dispatch, unchanged).
-                let leg_fire = emit_item_branch_arm(
+                let leg_arm = emit_item_branch_arm(
                     module,
                     frags,
                     prefix,
@@ -7242,9 +7532,27 @@ fn emit_item_method(
                     item_ty,
                     if_ir,
                     di,
+                    &leg_uses,
                     &mut commits,
                 )?;
-                leg_fire_fns.extend(leg_fire);
+                leg_fire_fns.extend(leg_arm.fire_fns);
+                for p in leg_arm.store_params {
+                    // Dedup by param name (two Ifs' legs never share a store
+                    // field — fields key per (owner, dynamic) — but keep the
+                    // family discipline).
+                    let name = p
+                        .to_string()
+                        .split(':')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if seen_legstore_params.insert(name) {
+                        legstore_params.push(p);
+                    }
+                }
+                leg_children_fns.extend(leg_arm.children_fns);
+                leg_helpers.extend(leg_arm.helpers);
             }
             DynamicKind::For(inner_for) => {
                 // M28 (per-item × per-item): the nested list mounts PER
@@ -7368,16 +7676,18 @@ fn emit_item_method(
     Ok((
         core::iter::once(quote! {
             fn #method(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
-                       item: #item_ty_lit, index: i64, #(#read_params,)* #(#legs_params,)* #(#family_params,)*) {
+                       item: #item_ty_lit, index: i64, #(#read_params,)* #(#legs_params,)* #(#family_params,)* #(#legstore_params,)*) {
                 #(#commits)*
             }
         })
         .chain(nested_free_fns)
+        .chain(leg_helpers)
         .collect(),
         {
             fire_fns.extend(leg_fire_fns);
             fire_fns
         },
+        leg_children_fns,
     ))
 }
 
@@ -7496,6 +7806,24 @@ fn leg_bind_commit(
 /// structural dynamics inside the legs (per-item × per-item and per-item
 /// slot/component composition are the follow-ups), and any deeper fragment
 /// below the leg roots (the boundary moves, it does not disappear).
+#[derive(Default)]
+struct BranchArmOut {
+    fire_fns: Vec<proc_macro2::TokenStream>,
+    /// The per-item × per-mount store params the apply fn takes (M52) —
+    /// one `&mut [Option<Child>]` per leg use site (the flip only indexes;
+    /// the reconciles pass the `Vec` and it deref-coerces).
+    store_params: Vec<proc_macro2::TokenStream>,
+    /// The leg uses' children fns (the per-item props re-application,
+    /// M13's discipline one borrow level deeper) — module-level free fns
+    /// like the body's own apply fn (the M51 trio's discipline).
+    children_fns: Vec<proc_macro2::TokenStream>,
+    /// The flip helpers (M52): one build + one dispose + one replay free
+    /// fn per leg use site — the §9.3 cyclomatic budget of the apply fn
+    /// stays untouched (each helper carries its own two-branch shape, the
+    /// flip calls them unconditionally inside the transition guards).
+    helpers: Vec<proc_macro2::TokenStream>,
+}
+
 fn emit_item_branch_arm(
     module: &ViewModule,
     frags: &[FragInfo],
@@ -7504,8 +7832,9 @@ fn emit_item_branch_arm(
     item_ty: &Ty,
     if_ir: &lig_ir::fragment::IfIr,
     di: usize,
+    leg_uses: &[LegUse],
     commits: &mut Vec<proc_macro2::TokenStream>,
-) -> Result<Vec<proc_macro2::TokenStream>, CodegenError> {
+) -> Result<BranchArmOut, CodegenError> {
     struct LegCode {
         tpl: syn::Ident,
         holes: syn::Ident,
@@ -7513,7 +7842,16 @@ fn emit_item_branch_arm(
         binds: Vec<proc_macro2::TokenStream>,
         attaches: Vec<proc_macro2::TokenStream>,
         fire_fns: Vec<proc_macro2::TokenStream>,
+        /// M52: the flip's build commits — build + attach + store per use
+        /// site, spliced after the mount (the M10 rebuild spelling, per
+        /// item × per mount).
+        builds: Vec<proc_macro2::TokenStream>,
+        /// M52: the transition's take commits — take + teardown per use
+        /// site, spliced after the unmount (the M10 dispose spelling,
+        /// per item).
+        takes: Vec<proc_macro2::TokenStream>,
     }
+    let mut out = BranchArmOut::default();
     if expr_reads_state(module.exprs.get(if_ir.cond)) {
         return Err(CodegenError::Unsupported(
             "state-reading item-branch conditions need the state-to-per-item fan-out \
@@ -7530,10 +7868,10 @@ fn emit_item_branch_arm(
     if let Some(el) = if_ir.else_ {
         leg_ids.push(el);
     }
-    // Validate + compile both legs: the leg's OWN scalar binds and events
-    // admit; anything structural (nested If/For, components, slots, refs,
-    // html) or any deeper fragment keeps the fail-closed discipline — the
-    // leg surface is exactly the mount arm's reach.
+    // Validate + compile both legs: the leg's OWN scalar binds, events, and
+    // (M52) component uses admit; anything structural (nested If/For,
+    // slots, refs, html) or any deeper fragment keeps the fail-closed
+    // discipline — the leg surface is exactly the mount arm's reach.
     let has_else = if_ir.else_.is_some();
     let mut legs: Vec<LegCode> = Vec::with_capacity(leg_ids.len());
     let src = gen_expr(module, for_ir.source)?;
@@ -7544,15 +7882,34 @@ fn emit_item_branch_arm(
             ));
         };
         let leg_frag = &module.fragments[lid.get() as usize];
-        if !leg_frag.children.is_empty() {
-            return Err(CodegenError::Unsupported(
-                "structural content inside item-branch legs is not admitted — per-item \
-                 composition beyond the leg's own surface is the foundation follow-up",
-            ));
+        // M52: the leg's children may be exactly the STATIC branch-fill
+        // fallbacks of the leg's own component uses (the M29 callback
+        // machinery is context-free — module statics + delivered values);
+        // any other child keeps the structural denial.
+        let fill_children: HashSet<u32> = leg_frag
+            .dynamics
+            .iter()
+            .filter_map(|d| match &d.kind {
+                DynamicKind::Component(c) => Some(c),
+                _ => None,
+            })
+            .flat_map(|c| c.slots.iter().filter_map(|s| s.fallback))
+            .filter(|fb| subtree_is_static(module, *fb))
+            .map(lig_ir::FragmentId::get)
+            .collect();
+        for &c in &leg_frag.children {
+            if !fill_children.contains(&c.get()) {
+                return Err(CodegenError::Unsupported(
+                    "structural content inside item-branch legs is not admitted — per-item \
+                     composition beyond the leg's own surface is the foundation follow-up",
+                ));
+            }
         }
         let mut binds = Vec::new();
         let mut attaches = Vec::new();
         let mut fire_fns = Vec::new();
+        let mut builds = Vec::new();
+        let mut takes = Vec::new();
         for (ldi, ld) in leg_frag.dynamics.iter().enumerate() {
             match &ld.kind {
                 DynamicKind::Text
@@ -7620,9 +7977,156 @@ fn emit_item_branch_arm(
                         }
                     });
                 }
+                DynamicKind::Component(c) => {
+                    // M52: the leg's component use builds per item × per
+                    // mount at the flip (the M10 rebuild spelling, per item):
+                    // the child instance attaches at the leg's use hole and
+                    // stores at the item slot; the unmount takes and tears it
+                    // down; the per-item props re-apply per replay pass
+                    // through the M13 children-fn discipline.
+                    for pb in &c.props {
+                        if expr_reads_state(module.exprs.get(pb.value)) {
+                            return Err(CodegenError::Unsupported(
+                                "state-reading props on branch-in-item component uses \
+                                 need the state-to-per-item fan-out (the M14 per-item \
+                                 slot-bind boundary) — keep the prop item-bound",
+                            ));
+                        }
+                    }
+                    for s in &c.slots {
+                        if let Some(fb) = s.fallback
+                            && !subtree_is_static(module, fb)
+                        {
+                            return Err(CodegenError::Unsupported(
+                                "item-bound or reactive fill content inside item-branch \
+                                 legs keeps the precise denial — the per-item branch-mount \
+                                 fill delivery is the state-to-per-item fan-out follow-up; \
+                                 static fills ride the M29 callbacks unchanged",
+                            ));
+                        }
+                    }
+                    let Some(u) = leg_uses.iter().find(|u| u.owner == lid && u.di == ldi) else {
+                        return Err(CodegenError::Unsupported(
+                            "branch-in-item component use missing from the leg-use family",
+                        ));
+                    };
+                    let field = syn::Ident::new(&u.field, Span::call_site());
+                    let Some(decl) = module.components.get(c.component.get() as usize) else {
+                        return Err(CodegenError::Unsupported("missing component declaration"));
+                    };
+                    let child_name = sanitize(module.strings.get(decl.name));
+                    let child_ty = syn::Ident::new(&child_name, Span::call_site());
+                    let props_ty =
+                        syn::Ident::new(&format!("{child_name}Props"), Span::call_site());
+                    // M29: the props argument carries this use's branch-mount
+                    // fill callbacks (statics only — validated above; the
+                    // callbacks are context-free module statics).
+                    let props_arg =
+                        child_props_arg(module, prefix, c.component.get() as usize, c, &props_ty);
+                    let item_ty_lit: syn::Type =
+                        syn::parse_str(&ty_name(item_ty)).expect("valid item type");
+                    // M52: one flip helper per moment (build / dispose /
+                    // replay), module-level like the body's own apply fn —
+                    // the §9.3 cyclomatic budget of the apply stays untouched
+                    // (the flip calls them unconditionally inside the
+                    // transition guards; each helper carries its own
+                    // two-branch shape).
+                    let build_fn = syn::Ident::new(
+                        &format!("branch_use_build_f{}_d{}", lid.get(), ldi),
+                        Span::call_site(),
+                    );
+                    out.helpers.push(quote! {
+                        /// The flip build for a branch-in-item component use
+                        /// (M52): the child instance attaches at the leg's use
+                        /// hole and stores at the item slot — the M10 rebuild
+                        /// spelling, per item × per mount.
+                        fn #build_fn(
+                            f: &mut ::lig_runtime::Fragment,
+                            h: &mut dyn Host,
+                            #field: &mut [::core::option::Option<#child_ty>],
+                            ix: usize,
+                        ) {
+                            let inst = #child_ty::build(h, #props_arg);
+                            if let Some(n) = f.branch(#slot).map(|b| b.hole(#ldi)) {
+                                h.insert(n, inst.frag.roots()[0], 0);
+                            }
+                            if let Some(s) = #field.get_mut(ix) {
+                                *s = ::core::option::Option::Some(inst);
+                            }
+                        }
+                    });
+                    let dispose_fn = syn::Ident::new(
+                        &format!("branch_use_dispose_f{}_d{}", lid.get(), ldi),
+                        Span::call_site(),
+                    );
+                    out.helpers.push(quote! {
+                        /// The flip dispose for a branch-in-item component use
+                        /// (M52): the item slot's instance tears down with the
+                        /// branch transition — idempotent on `None` slots, the
+                        /// M10 total-teardown discipline per item.
+                        fn #dispose_fn(
+                            #field: &mut [::core::option::Option<#child_ty>],
+                            ix: usize,
+                            h: &mut dyn Host,
+                        ) {
+                            if let Some(s) = #field.get_mut(ix) {
+                                if let Some(inst) = s.take() {
+                                    inst.frag.teardown(h);
+                                }
+                            }
+                        }
+                    });
+                    let replay_fn = syn::Ident::new(
+                        &format!("branch_use_replay_f{}_d{}", lid.get(), ldi),
+                        Span::call_site(),
+                    );
+                    let children = syn::Ident::new(
+                        &format!("children_f{}_d{}", lid.get(), ldi),
+                        Span::call_site(),
+                    );
+                    out.helpers.push(quote! {
+                        /// The per-replay props re-application for a
+                        /// branch-in-item component use (M52): mounted-guarded
+                        /// by the instance itself — the slot is `Some` only
+                        /// while the leg is mounted — and the M13 children-fn
+                        /// discipline one borrow level deeper.
+                        fn #replay_fn(
+                            #field: &mut [::core::option::Option<#child_ty>],
+                            ix: usize,
+                            h: &mut dyn Host,
+                            item: #item_ty_lit,
+                            index: i64,
+                        ) {
+                            if let Some(c) = #field.get_mut(ix).and_then(|s| s.as_mut()) {
+                                #children(c, h, item, index);
+                            }
+                        }
+                    });
+                    if let Some(ts) = emit_item_children_fn(
+                        module,
+                        for_ir,
+                        item_ty,
+                        &BodyUse {
+                            di: ldi,
+                            ir: c.clone(),
+                            field: u.field.clone(),
+                        },
+                        lid,
+                    )? {
+                        out.children_fns.push(ts);
+                    }
+                    out.store_params.push(quote! {
+                        #field: &mut [::core::option::Option<#child_ty>]
+                    });
+                    builds.push(quote! {
+                        #build_fn(f, h, #field, ix);
+                    });
+                    takes.push(quote! {
+                        #dispose_fn(#field, ix, h);
+                    });
+                }
                 DynamicKind::If(_)
                 | DynamicKind::For(_)
-                | DynamicKind::Component(_)
                 | DynamicKind::Slot { .. }
                 | DynamicKind::Html
                 | DynamicKind::Ref
@@ -7643,9 +8147,27 @@ fn emit_item_branch_arm(
             binds,
             attaches,
             fire_fns,
+            builds,
+            takes,
         });
     }
     let cond = gen_item_expr(module, if_ir.cond, for_ir, item_ty)?;
+    // The per-replay props re-application (M52): mounted-guarded by the
+    // instance itself — the slot is `Some` only while the leg is mounted.
+    let children_calls: Vec<proc_macro2::TokenStream> = leg_uses
+        .iter()
+        .filter(|u| leg_ids.contains(&u.owner))
+        .map(|u| {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            let replay_fn = syn::Ident::new(
+                &format!("branch_use_replay_f{}_d{}", u.owner.get(), u.di),
+                Span::call_site(),
+            );
+            quote! {
+                #replay_fn(#field, ix, h, item.clone(), index);
+            }
+        })
+        .collect();
     // The tracker field name derives from the BODY's dynamic index of this
     // If (`legs_f{body}_d{di}`) — the same name [`for_body_else_leg_fields`]
     // derives, and the name the struct + both reconciles use.
@@ -7655,6 +8177,10 @@ fn emit_item_branch_arm(
             Span::call_site(),
         )
     });
+    let needs_ix = legs
+        .iter()
+        .any(|l| !l.builds.is_empty() || !l.takes.is_empty())
+        || !children_calls.is_empty();
     // The flip arm (the item's own fragment carries the branch slot; the
     // replay's item addressing keeps the mount per item) + the per-replay
     // bind re-application (mounted-guarded, the M14 discipline).
@@ -7704,6 +8230,13 @@ fn emit_item_branch_arm(
         let else_tpl = &el.tpl;
         let else_holes = &el.holes;
         let else_branches = &el.branches;
+        // M52: the transition disposes BOTH legs' instances (the M10
+        // both-legs dispose-list discipline, per item — the takes are
+        // idempotent on `None` slots) and the mounting leg builds fresh.
+        let then_takes = &then.takes;
+        let else_takes = &el.takes;
+        let then_builds = &then.builds;
+        let else_builds = &el.builds;
         quote! {
             let on = #cond;
             let ix = usize::try_from(index.max(0)).unwrap_or(0);
@@ -7713,25 +8246,32 @@ fn emit_item_branch_arm(
                     if f.branch_is(#slot) {
                         f.unmount_branch(h, #slot);
                     }
+                    #(#then_takes)*
+                    #(#else_takes)*
                     f.mount_branch(h, #slot, #then_tpl, #then_holes, #then_branches);
                     if let Some(l) = #legs_field.get_mut(ix) {
                         *l = 1u8;
                     }
                     #(#then_attaches)*
+                    #(#then_builds)*
                 }
             } else {
                 if !(f.branch_is(#slot) && leg == 2u8) {
                     if f.branch_is(#slot) {
                         f.unmount_branch(h, #slot);
                     }
+                    #(#then_takes)*
+                    #(#else_takes)*
                     f.mount_branch(h, #slot, #else_tpl, #else_holes, #else_branches);
                     if let Some(l) = #legs_field.get_mut(ix) {
                         *l = 2u8;
                     }
                     #(#else_attaches)*
+                    #(#else_builds)*
                 }
             }
             #binds_section
+            #(#children_calls)*
         }
     } else {
         let leg = &legs[0];
@@ -7740,23 +8280,33 @@ fn emit_item_branch_arm(
         let tpl = &leg.tpl;
         let holes = &leg.holes;
         let branches = &leg.branches;
+        let builds = &leg.builds;
+        let takes = &leg.takes;
+        let ix_let = needs_ix.then(|| {
+            quote! { let ix = usize::try_from(index.max(0)).unwrap_or(0); }
+        });
         quote! {
             let on = #cond;
+            #ix_let
             if f.branch_is(#slot) != on {
                 if on {
                     f.mount_branch(h, #slot, #tpl, #holes, #branches);
                     #(#attaches)*
+                    #(#builds)*
                 } else {
                     f.unmount_branch(h, #slot);
+                    #(#takes)*
                 }
             }
             if let Some(b) = f.branch_mut(#slot) {
                 #(#binds)*
             }
+            #(#children_calls)*
         }
     };
     commits.push(inner);
-    Ok(legs.into_iter().flat_map(|l| l.fire_fns).collect())
+    out.fire_fns = legs.into_iter().flat_map(|l| l.fire_fns).collect();
+    Ok(out)
 }
 
 fn emit_item_slot_arm(
@@ -8358,7 +8908,9 @@ fn emit_item_nested_list_arm(
     // discipline one level deeper.
     let mut nested_children_fns: Vec<proc_macro2::TokenStream> = Vec::new();
     for u in &family.uses {
-        if let Some(ts) = emit_item_children_fn(module, inner_for, &inner_item_ty, u)? {
+        if let Some(ts) =
+            emit_item_children_fn(module, inner_for, &inner_item_ty, u, inner_for.body)?
+        {
             nested_children_fns.push(ts);
         }
     }
@@ -17825,6 +18377,14 @@ pub fn generate_module(module: &ViewModule) -> Result<GeneratedModule, CodegenEr
     let mut exported: Vec<syn::Ident> = Vec::new();
     let mut exported_props: Vec<syn::Ident> = Vec::new();
     let mut links = GenLinks::default();
+    // The module-global template ordinal (the M50 drift review's open
+    // finding, fixed): the per-component template ids collide on
+    // `DYNAMIC_BASE + tid` when two components carry template statics, so
+    // the aggregated table remaps every component's ids onto the
+    // module-global space (component order, running index). The static
+    // NAMES already carry the component prefix — the ORDINALS are what the
+    // link table and the chained map key on.
+    let mut template_ord: u32 = 0;
     for idx in 0..module.components.len() {
         let (pieces, struct_name, _digest, _src, component_links) =
             generate_component_pieces(module, ComponentId::new(idx as u32))?;
@@ -17832,7 +18392,11 @@ pub fn generate_module(module: &ViewModule) -> Result<GeneratedModule, CodegenEr
         links.prefix = component_links.prefix;
         links.reactions.extend(component_links.reactions);
         links.setters.extend(component_links.setters);
-        links.templates.extend(component_links.templates);
+        for (tid, name) in component_links.templates {
+            let _ = tid;
+            links.templates.push((template_ord, name));
+            template_ord += 1;
+        }
         exported_props.push(syn::Ident::new(
             &format!("{struct_name}Props"),
             proc_macro2::Span::call_site(),
