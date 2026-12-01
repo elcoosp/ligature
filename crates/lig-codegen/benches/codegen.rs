@@ -584,6 +584,26 @@ fn bench_codegen_item_branch_fill_ref(c: &mut Criterion) {
     });
 }
 
+/// Lower the COMPOSED branch-in-item leg fill-ref fixture once (M54: a ref
+/// in a leg use's branch-fill on a COMPOSED list body — the For lives on the
+/// mounted then-leg of App's `Show when={on}`, so the reconcile is the
+/// receiver-parameterized associated fn; the per-item × per-mount ref store
+/// threads as a `&mut Vec` param, the keyed plan's mirrors, and the shared
+/// `apply_item_f` flip/replay pulls ride `generate_module`), then time
+/// repeated codegen.
+fn bench_codegen_item_branch_fill_ref_composed(c: &mut Criterion) {
+    let src =
+        include_str!("../../../fixtures/conformance/item-branch-fill-ref-composed/input.solid.tsx");
+    let module = lig_parse_solid::lower_module(src, "item-branch-fill-ref-composed.tsx")
+        .expect("fixture lowers");
+    c.bench_function("codegen/item-branch-fill-ref-composed", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("item-branch-fill-ref-composed codegens");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_codegen,
@@ -624,6 +644,7 @@ criterion_group!(
     bench_codegen_item_fill_ref,
     bench_codegen_nested_item_fill_ref,
     bench_codegen_item_branch_component,
-    bench_codegen_item_branch_fill_ref
+    bench_codegen_item_branch_fill_ref,
+    bench_codegen_item_branch_fill_ref_composed
 );
 criterion_main!(benches);
