@@ -422,6 +422,15 @@ metric = "time"
 budget = 6100.0
 note = "M48 reference median 1102.60 µs (lig budgets, release, Linux x86_64; the capture section on the mounted fill and the parent's build/prop-pass pulls ride generate_module); ≈5.5× headroom"
 
+# M49 (the branch-leg receiver of the parent-state channel): the
+# branch-leg ref codegen workload — the mounting arm's guarded pull and the
+# delivery arm's re-pull ride generate_module.
+[[budget]]
+name = "codegen_branch_leg_fill_ref"
+metric = "time"
+budget = 7000.0
+note = "M49 reference median 1303.71 µs (lig budgets, release, Linux x86_64; the mounting arm's guarded pull and the delivery arm's re-pull ride generate_module); ≈5.4× headroom"
+
 # M41 (per-item⁸): the octo-list codegen workload — the L8 reconcile
 # called from the hepta replay, the L8 keyed plan on the hepta item
 # fragment's own list table, and the index-oct fire fns ride
