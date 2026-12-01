@@ -123,6 +123,14 @@ pub struct Fragment {
     /// [`Fragment::forward`] and the driver calls the owning unit's fire fn;
     /// this fragment's own schedule never sees the foreign id.
     forwarded: Vec<(NodeId, EventKind, HandlerId)>,
+    /// Captured fill refs (the parent-state channel, the ref lift for
+    /// branch-fill content): the mounted fill hole's node per walk-derived
+    /// capture slot, recorded by the fill callback — the captured NODE is
+    /// the data, and it travels child → parent when the parent's pull
+    /// resolves [`Fragment::captured_ref`]. The mirror rides the per-mount
+    /// fragment, so a branch flip's teardown drops it with the fill and the
+    /// remount's callback re-records (ADR-0062).
+    fill_refs: Vec<(usize, NodeId)>,
     /// Dirty reaction bits (the scheduler's storage, §7.2).
     pub dirty: DirtySet,
     seq: u32,
@@ -151,6 +159,7 @@ impl Fragment {
             slots: Vec::new(),
             handlers: Vec::new(),
             forwarded: Vec::new(),
+            fill_refs: Vec::new(),
             dirty: DirtySet::new(),
             seq,
         };
@@ -731,6 +740,41 @@ impl Fragment {
             .map(|(_, _, h)| *h)
     }
 
+    /// Record a fill-ref capture on this fragment's own table (the
+    /// parent-state channel, the ref lift for branch-fill content): the
+    /// callback writes the mounted fill hole's node per walk-derived capture
+    /// slot after mounting, and the parent's pull resolves it through
+    /// [`Fragment::captured_ref`] — the captured NODE is the data, and it
+    /// travels child → parent when the parent's own code reads the mirror
+    /// (the callback never touches parent state, ADR-0024 §4). The mirror
+    /// rides the per-mount fragment exactly like the forwarded records
+    /// (ADR-0054): a branch flip's teardown drops it with the fill, and the
+    /// remount's callback re-records on the fresh skeleton.
+    ///
+    /// Overwrite-per-slot — the value tick re-runs the callback without a
+    /// remount and re-records the same node, so the last capture per slot
+    /// wins and no host commit is involved.
+    pub fn capture_ref(&mut self, slot: usize, node: NodeId) {
+        if let Some(hit) = self.fill_refs.iter_mut().find(|(s, _)| *s == slot) {
+            hit.1 = node;
+        } else {
+            self.fill_refs.push((slot, node));
+        }
+    }
+
+    /// Resolve a captured fill ref (the parent's pull path): the node the
+    /// callback recorded for `slot` on the mounted fill's own fragment, or
+    /// `None` — the outlet is unfilled or the slot was never recorded. The
+    /// caller is the PARENT's generated pull (`ref_{name} = captured node`),
+    /// spelled through the child's fill container the walk addresses.
+    #[must_use]
+    pub fn captured_ref(&self, slot: usize) -> Option<NodeId> {
+        self.fill_refs
+            .iter()
+            .find(|(s, _)| *s == slot)
+            .map(|(_, n)| *n)
+    }
+
     /// The anchor node of a branch/list slot (host tests, slot wiring).
     #[must_use]
     pub fn branch_anchor(&self, index: usize) -> Option<NodeId> {
@@ -1044,6 +1088,40 @@ mod tests {
             "the forwarded record never marks this fragment's own schedule"
         );
         assert!(!f.dirty.get(9), "no local bit was set");
+    }
+
+    #[test]
+    fn fill_ref_captures_record_and_read_per_slot() {
+        // The parent-state channel (the ref lift for branch-fill content):
+        // the callback records the mounted fill hole's node on the fill's own
+        // fragment, keyed by the walk-derived capture slot; the parent's pull
+        // resolves it through `captured_ref`. Overwrite-per-slot keeps the
+        // value tick's re-run idempotent (a re-delivery re-records the same
+        // node), and a fresh mount's capture replaces the stale one — the
+        // record channel's die-with-the-fill discipline (ADR-0054), pointed
+        // the other way.
+        let mut h = RecHost::default();
+        let mut f = Fragment::new(&mut h, item_tpl(), ITEM_HOLES, &[]);
+        let node = f.hole(0);
+        f.capture_ref(0, node);
+        assert_eq!(
+            f.captured_ref(0),
+            Some(node),
+            "the recorded capture resolves for the parent's pull"
+        );
+        assert_eq!(
+            f.captured_ref(1),
+            None,
+            "an unrecorded slot resolves to nothing"
+        );
+        f.capture_ref(0, node);
+        assert_eq!(
+            f.captured_ref(0),
+            Some(node),
+            "re-recording the same slot overwrites in place — idempotent"
+        );
+        f.capture_ref(1, node);
+        assert_eq!(f.captured_ref(1), Some(node), "slots are independent");
     }
 
     #[test]
