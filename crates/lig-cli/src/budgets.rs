@@ -1550,8 +1550,9 @@ mod tests {
         // adds codegen_item_branch_component, the branch-in-item leg
         // fill-ref receiver adds codegen_item_branch_fill_ref, and the
         // composed branch-in-item leg fill-ref receiver adds
-        // codegen_item_branch_fill_ref_composed), all named, no dupes.
-        assert_eq!(REGISTRY.len(), 59);
+        // codegen_item_branch_fill_ref_composed, and the branch-in-item slot
+        // outlet adds codegen_item_branch_slot), all named, no dupes.
+        assert_eq!(REGISTRY.len(), 60);
         let mut sorted: Vec<_> = REGISTRY.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
