@@ -523,3 +523,14 @@ name = "codegen_item_branch_fill_ref"
 metric = "time"
 budget = 13000.0
 note = "M53 reference median 2449.6 µs (codegen/item-branch-fill-ref bench); ≈5.3× headroom"
+
+# M54 (the branch-in-item leg fill-ref receiver on a COMPOSED list body): the
+# composed reconcile threads the per-item × per-mount ref store as a `&mut Vec`
+# param, the keyed plan's no-pull mirrors (insert/move/remove), and the shared
+# `apply_item_f` flip/replay pulls ride `generate_module` on top of the M53
+# direct receiver — a list-in-branch body (the M8 composed shape).
+[[budget]]
+name = "codegen_item_branch_fill_ref_composed"
+metric = "time"
+budget = 15000.0
+note = "M54 reference median 2615.4 µs (codegen/item-branch-fill-ref-composed bench); ≈5.7× headroom"
