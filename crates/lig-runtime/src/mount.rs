@@ -71,9 +71,12 @@ pub trait ComponentUnit: Reactions {
 /// CSS text and an html bind's html text are strings, and the walk-derived
 /// positions carry the semantics (hole, key, prop id). Events ride the
 /// record channel (ADR-0054), not this enum: the callback attaches the
-/// parent-owned records through the mounted fill's own fragment. Refs stay
-/// outside the protocol: the callback cannot capture parent state
-/// (ADR-0024 §4), so they keep the fail-closed denial.
+/// parent-owned records through the mounted fill's own fragment. Refs ride
+/// the parent-state channel (the ref lift, ADR-0062), not this enum either:
+/// the callback RECORDS the mounted hole's node on the fill fragment
+/// (`Fragment::capture_ref`) and the parent's own pull resolves it
+/// (`Fragment::captured_ref`) — the callback still never touches parent
+/// state (ADR-0024 §4).
 #[derive(Debug, Clone, PartialEq)]
 pub enum FillVal {
     /// An integer bind value (the numeric text-bind family).
