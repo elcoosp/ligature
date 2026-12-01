@@ -505,3 +505,11 @@ note = "M51 reference median 1927 µs (codegen/nested-item-fill-ref bench); ≈6
 # called from the hepta replay, the L8 keyed plan on the hepta item
 # fragment's own list table, and the index-oct fire fns ride
 # generate_module.
+# M52 (the branch-in-item component lift): the per-item × per-mount
+# instance stores, the flip helpers and the per-item props re-application
+# ride generate_module.
+[[budget]]
+name = "codegen_item_branch_component"
+metric = "time"
+budget = 12000.0
+note = "M52 reference median 2028.8 µs (codegen/item-branch-component bench); ≈5.9× headroom"
