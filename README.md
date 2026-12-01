@@ -401,6 +401,7 @@ bodies admit: M15 through M46).
 | M50       | The item-slot receiver of the parent-state channel (per-item fill refs pulled through the M13 store's mirrors) | [report](docs/m50/REPORT.md) |
 | M51       | The nested item-slot receiver of the parent-state channel (per-item² fill refs pulled through the squared M13 store and the inner replay's mirrors) | [report](docs/m51/REPORT.md) |
 | M52       | The branch-in-item component lift (per-item × per-mount instance stores through the item replay's branch arm) | [report](docs/m52/REPORT.md) |
+| M53       | The branch-in-item leg's fill-ref receiver (a ref in a leg use's branch-fill pulled per item × per mount through the item replay's branch arm and the keyed plan's no-pull mirrors) | [report](docs/m53/REPORT.md) |
 
 M0–M11 (the frontends, IR, admission, codegen, runtime, slots and branch assembly) are covered
 by the reports below and the [composition table](#what-composes).
@@ -466,6 +467,9 @@ by the reports below and the [composition table](#what-composes).
 | [0062](docs/adr/0062-m48-the-ref-branch-fill-lift.md) | The ref lift for branch-fill content         |
 | [0063](docs/adr/0063-m49-the-branch-leg-ref-receiver.md) | The branch-leg receiver of the parent-state channel |
 | [0064](docs/adr/0064-m50-the-item-slot-receiver.md) | The item-slot receiver of the parent-state channel |
+| [0065](docs/adr/0065-m51-the-nested-item-slot-receiver.md) | The nested item-slot receiver of the parent-state channel |
+| [0066](docs/adr/0066-m52-the-branch-in-item-component-lift.md) | The branch-in-item component lift |
+| [0067](docs/adr/0067-m53-the-branch-in-item-leg-fill-ref-receiver.md) | The branch-in-item leg's fill-ref receiver |
 
 **Consumer & sessions**
 
