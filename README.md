@@ -402,13 +402,14 @@ bodies admit: M15 through M46).
 | M51       | The nested item-slot receiver of the parent-state channel (per-item² fill refs pulled through the squared M13 store and the inner replay's mirrors) | [report](docs/m51/REPORT.md) |
 | M52       | The branch-in-item component lift (per-item × per-mount instance stores through the item replay's branch arm) | [report](docs/m52/REPORT.md) |
 | M53       | The branch-in-item leg's fill-ref receiver (a ref in a leg use's branch-fill pulled per item × per mount through the item replay's branch arm and the keyed plan's no-pull mirrors) | [report](docs/m53/REPORT.md) |
+| M54       | The branch-in-item leg's fill-ref receiver on a COMPOSED list body (a ref in a leg use's branch-fill on a list-in-branch body pulled per item × per mount through the composed reconcile's `&mut Vec` ref param, the keyed plan's no-pull mirrors, and the shared `apply_item_f` flip arm) | [report](docs/m54/REPORT.md) |
 
 M0–M11 (the frontends, IR, admission, codegen, runtime, slots and branch assembly) are covered
 by the reports below and the [composition table](#what-composes).
 
 ## Learn more
 
-- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m52/`: what each milestone delivered and measured
+- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m54/`: what each milestone delivered and measured
 - [docs/appendix-a.md](docs/appendix-a.md) — the annotated generated unit every gate pins
 - [Admission rules](docs/admission/rules.md) — the Deny/Lint/Allow table · the [15-doc diagnostic catalog](docs/errors/)
 - [fixtures/README.md](fixtures/README.md) — the conformance contract both frontends must satisfy
