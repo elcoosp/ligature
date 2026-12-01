@@ -1464,10 +1464,11 @@ fn ref_on_a_deeper_item_subtree_fill_stays_denied() {
     // The boundary that does NOT move (ADR-0064, one mechanism per
     // milestone — the M27→M28→M30 recipe): a use on a CUBE-DEEPER item
     // subtree — a doubly-nested list's body — mounts per item³ through the
-    // cube replay, which the per-item² store does not reach. A use on a
-    // branch-in-item leg is denied at the frontends (the component uses
-    // themselves are not admitted), so the codegen backstop's message names
-    // both remaining shapes. The direct list-body shape compiles
+    // cube replay, which the per-item² store does not reach. The
+    // branch-in-item leg's fill-ref receiver landed at M53 (ADR-0067 —
+    // `item_branch_use_branch_fill_ref_compiles_and_pulls_per_item_per_
+    // mount`), so the codegen backstop's message now names only the
+    // cube-deeper shape that remains. The direct list-body shape compiles
     // (`item_slot_use_branch_fill_ref_compiles_and_pulls_per_item`) and the
     // nested list-body shape compiles too
     // (`nested_item_subtree_use_branch_fill_ref_compiles_and_pulls_per_
@@ -1510,8 +1511,7 @@ export function Panel() {
         .expect_err("a ref on a cube-deeper item subtree's branch-fill keeps the precise denial");
     assert!(
         err.to_string().contains(
-            "a ref inside a branch-in-item leg's (or a cube-deeper item subtree's) \
-             branch-fill keeps the precise denial",
+            "a ref inside a cube-deeper item subtree's branch-fill keeps the precise denial",
         ),
         "the precise reason names the remaining deeper per-item boundary: {err}"
     );
@@ -4102,6 +4102,121 @@ export function Panel({ label }) {
         reconcile.contains("self.panel.remove(index)")
             && reconcile.contains("inst.frag.teardown(h)"),
         "the remove arm tears the item's instance down with the item: {reconcile}"
+    );
+}
+
+#[test]
+fn item_branch_use_branch_fill_ref_compiles_and_pulls_per_item_per_mount() {
+    // The branch-in-item leg's fill-ref receiver (ADR-0066 §4, "Decision 4":
+    // "a fill ref on a leg use keeps the receiver denial — the M51 backstop
+    // redrawn: the M52 lift admits the uses, the per-item × per-mount store
+    // does not deliver fill refs yet (the receiver is the next mechanism)";
+    // and docs/m52/REPORT.md, "Remaining gaps / risks", first bullet, the
+    // same line). M53 is that receiver: a `ref` in the branch-mount fill of
+    // a component use on a DIRECT If leg of a For body ADMITS — the parent
+    // declares a per-item × per-mount ref store (`ref_{name}_f{leg}_d{di}`:
+    // `Vec<Option<NodeId>>`, one slot per item — the leg mounts at most
+    // once per item), the keyed plan mirrors it WITHOUT pulling (insert
+    // slots `None`, move repositions, remove drops), and the `branch_use_build`
+    // helper pulls at the flip (the instance builds per item × per mount,
+    // not at the reconcile insert) with `branch_use_replay` re-pulling per
+    // replay pass. The capture rides the existing fill callback
+    // (`Fragment::capture_ref` on the mounted fill, unchanged since ADR-0062).
+    let src = r#"import { For, Show } from "solid-js";
+export function App() {
+  let mark;
+  const [items, setItems] = createSignal(["alpha", "b"]);
+  return (
+    <ul>
+      <For each={items()} key={(n) => n}>
+        {(n) => (
+          <Show when={n.length > 1} fallback={<Badge label={n} />}>
+            <Panel body={<b ref={mark}>hit</b>} />
+          </Show>
+        )}
+      </For>
+    </ul>
+  );
+}
+
+export function Panel() {
+  const [on, setOn] = createSignal(true);
+  return (
+    <Show when={on()}>
+      <section>
+        <Slot name="body"><em>fallback</em></Slot>
+      </section>
+    </Show>
+  );
+}
+
+export function Badge({ label }) {
+  return <i class="mini">{label}</i>;
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "item-branch-fill-ref.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect(
+            "codegen: a ref in a leg use's branch-fill compiles — the branch-in-item leg's \
+             fill-ref receiver (M53) delivers the capture per item × per mount through the \
+             item replay's branch arm",
+        )
+        .text;
+    // The per-item × per-mount ref store (the M13 element shape, one slot
+    // per item — keyed per use site by the `legs_f{body}_d{di}` discipline).
+    assert!(
+        text.contains("pub ref_mark_f")
+            && text.contains(
+                "::alloc::vec::Vec<\n            ::core::option::Option<::lig_runtime::NodeId>,\n        >"
+            ),
+        "the leg use owns a per-item ref store (`ref_mark_f{{leg}}_d{{di}}: Vec<Option<NodeId>>`): {text}"
+    );
+    // The keyed plan mirrors the ref store WITHOUT pulling (insert slots
+    // `None`, move repositions, remove drops — the capture rides the
+    // instance's own fragment, M13-stable moves reposition it).
+    let reconcile = text
+        .split("fn reconcile_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the reconcile is emitted")
+        .to_string();
+    assert!(
+        reconcile.contains("ref_mark_f")
+            && reconcile.contains(".insert(index, ::core::option::Option::None)"),
+        "the insert arm slots `None` into the ref store (the flip pulls later): {reconcile}"
+    );
+    assert!(
+        reconcile.contains(".remove(index)"),
+        "the remove arm drops the ref entry with the item: {reconcile}"
+    );
+    // The flip helpers exist (build / dispose / replay — the M52 trio).
+    assert!(
+        text.contains("fn branch_use_build_f")
+            && text.contains("fn branch_use_dispose_f")
+            && text.contains("fn branch_use_replay_f"),
+        "the flip helpers exist (the M52 per-use trio): {text}"
+    );
+    // The capture records on the mounted fill (ADR-0062, unchanged) and the
+    // pull resolves it through the child's fill container — both the flip's
+    // build moment and the replay's re-pull land the node in the per-item
+    // ref slot.
+    assert!(
+        text.contains("f.capture_ref(0usize, n)"),
+        "the fill callback records the capture (ADR-0062, unchanged): {text}"
+    );
+    assert!(
+        text.contains(".and_then(|f| f.captured_ref(0usize))"),
+        "the pull resolves the recorded capture through the child's fill container: {text}"
+    );
+    let apply = text
+        .split("fn apply_item_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the per-item apply fn is emitted")
+        .to_string();
+    assert!(
+        apply.contains("ref_mark_f") && apply.contains("[ix] = ::core::option::Option::Some(n)"),
+        "the apply writes the pulled node into the per-item ref slot (the flip + the replay re-pull): {apply}"
     );
 }
 
