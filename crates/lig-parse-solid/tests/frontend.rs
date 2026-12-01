@@ -813,3 +813,75 @@ export function Panel({ title }) {
         "the content contract denies the leg handler: {diags:?}"
     );
 }
+
+/// The M52 lift (Solid leg): a component use inside a list-item BRANCH
+/// admits — the branch-in-item composition follow-up the M13 contract
+/// named ("branch-in-item composition is the follow-up") and the M50/M51
+/// reports carried ("the frontends deny its component uses outright, so
+/// the receiver is unreachable until a frontend lift of its own"). The
+/// Component dynamic lowers onto the branch leg; the per-item × per-mount
+/// instance story is the codegen's (the item replay's branch arm builds
+/// per item). Slot outlets keep the sticky denial (their composition is
+/// the follow-up of its own).
+#[test]
+fn item_branches_admit_component_uses() {
+    let src = r#"import { For, Show } from "solid-js";
+export function App() {
+  const [items, setItems] = createSignal(["alpha", "beta"]);
+  return (
+    <ul>
+      <For each={items()} key={(n) => n}>
+        {(n) => (
+          <Show when={n.length > 1}>
+            <Panel label={n} />
+          </Show>
+        )}
+      </For>
+    </ul>
+  );
+}
+
+export function Panel({ label }) {
+  return <b class="tag">{label}</b>;
+}
+"#;
+    let m = lig_parse_solid::lower_module(src, "item_branch_use.tsx").expect("lower");
+    // Fragment identity is the module-table index (the codegen's own walk).
+    let is_leg_of = |frag_idx: usize, m: &lig_ir::ViewModule| {
+        m.fragments.iter().any(|f| {
+            f.dynamics.iter().any(|d| {
+                matches!(&d.kind, lig_ir::fragment::DynamicKind::If(i) if i.then == lig_ir::FragmentId::new(frag_idx as u32) || i.else_ == Some(lig_ir::FragmentId::new(frag_idx as u32)))
+            })
+        })
+    };
+    let is_for_body = |frag_idx: usize, m: &lig_ir::ViewModule| {
+        m.fragments.iter().any(|f| {
+            f.dynamics.iter().any(|d| {
+                matches!(&d.kind, lig_ir::fragment::DynamicKind::For(fo) if fo.body == lig_ir::FragmentId::new(frag_idx as u32))
+            })
+        })
+    };
+    let mut found = false;
+    for (idx, frag) in m.fragments.iter().enumerate() {
+        let has_component = frag
+            .dynamics
+            .iter()
+            .any(|d| matches!(d.kind, lig_ir::fragment::DynamicKind::Component(_)));
+        if has_component && is_leg_of(idx, &m) {
+            // The If carrying this leg must hang on a For body (the leg is
+            // INSIDE the list item's subtree, not a free branch).
+            let on_for_body = m.fragments.iter().enumerate().any(|(host_idx, host)| {
+                host.dynamics.iter().any(|d| {
+                    matches!(&d.kind, lig_ir::fragment::DynamicKind::If(i) if i.then == lig_ir::FragmentId::new(idx as u32) || i.else_ == Some(lig_ir::FragmentId::new(idx as u32)))
+                        && is_for_body(host_idx, &m)
+                })
+            });
+            assert!(
+                on_for_body,
+                "the component-bearing leg hangs on a For body (branch-in-item)"
+            );
+            found = true;
+        }
+    }
+    assert!(found, "a component use lowers onto a branch-in-item leg");
+}
