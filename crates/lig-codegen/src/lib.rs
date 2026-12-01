@@ -771,16 +771,29 @@ fn generate_component_pieces(
     // into the parent-state channel (the capture mirror + the pull) instead
     // of the build-body capture; the build body pulls once after the child
     // built, and the prop-pass arm re-pulls after each delivery's flush.
-    // A use on a branch leg (per-item/per-mount) keeps the precise denial —
-    // the pull walk has no stable receiver for an instance that may not
-    // exist at the parent's build.
+    // ADR-0063 splits the per-mount family: a use on a branch leg outside
+    // any list body rides the mounting arm's leg walk (its `Option` receiver)
+    // and the delivery arm's guarded re-pull; the per-item shapes — a list
+    // body, a branch-in-item leg, a deeper item subtree — keep the precise
+    // denial (the per-item parent-state protocol stays unstarted).
     let mut bfill_refs: Vec<BFillRef> = Vec::new();
+    // ADR-0063 (the branch-leg receiver): the per-MOUNT half of the ref
+    // protocol lifts — a use on a branch leg OUTSIDE any list body mounts
+    // through the parent's own mounting arm (the leg walk builds the
+    // instance), so the pull has its `Option` receiver there, and the
+    // delivery arm re-pulls after each flush. The per-ITEM shapes stay
+    // denied: a use on a list body — or inside one (a branch-in-item leg, a
+    // deeper item subtree) — mounts per item, and the per-item instances a
+    // single-field pull cannot address need the per-item parent-state
+    // protocol (unstarted; the M13 store holds no ref contract).
+    let under_for = for_subtree_ids(module);
     for (ui, u) in component_uses.iter().enumerate() {
         // Per-mount in the broad sense: the use sits on a branch leg OR on a
-        // list body (the per-item instance store) — the instance is an
-        // `Option`/item slot the parent's pull walk cannot address in v1.
-        let per_mount =
-            owner_on_branch(module, u.owner) || owner_is_list_body(module, &frags, u.owner);
+        // list body (the per-item instance store). ADR-0063 splits the two:
+        // the branch-leg shape rides the mounting arm's leg walk (the
+        // `Option` receiver the M18/M25 guards already spell); the per-item
+        // shapes keep the precise denial below.
+        let per_mount = owner_on_branch(module, u.owner) && !under_for.contains(&u.owner.get());
         let Some(child_root) = module.component_root(ComponentId::new(u.comp_idx as u32)) else {
             continue;
         };
@@ -794,12 +807,14 @@ fn generate_component_pieces(
                         "ref must be a local binding in v1",
                     ));
                 };
-                if per_mount {
+                if under_for.contains(&u.owner.get()) {
                     return Err(CodegenError::Unsupported(
-                        "a ref inside a per-mount (branch or list-item) use's branch-fill \
-                         keeps the precise denial in v1 (the instance may not exist at \
-                         the parent's build; the pull walk has no receiver) — the \
-                         parent-state channel wires the single-use shape (ADR-0062)",
+                        "a ref inside a per-item use's branch-fill keeps the precise denial \
+                         in v1 (a list-body use, a branch-in-item leg or a deeper item subtree \
+                         mounts per item, and the per-item instances a single-field pull \
+                         cannot address need the per-item parent-state protocol, unstarted) \
+                         — the single-instance branch-leg shape rides the mounting arm's \
+                         leg walk (ADR-0063)",
                     ));
                 }
                 let Some(path) =
@@ -824,6 +839,8 @@ fn generate_component_pieces(
                     owner,
                     hole,
                     per_mount,
+                    use_owner: u.owner,
+                    use_dyn_idx: u.dyn_idx as usize,
                 });
             }
         }
@@ -1110,6 +1127,45 @@ fn generate_component_pieces(
                                         }
                                     }
                                 });
+                                // ADR-0063 (the branch-leg receiver): a use ON
+                                // this leg whose branch-outlet fill carries refs
+                                // pulls the captures HERE — the child's build
+                                // (above) already ran the registered callback, so
+                                // the mirror is recorded on the mounted fill; the
+                                // guard is the M25 per-mount spelling. The
+                                // delivery arm re-pulls after each flush (a
+                                // child-driven branch cycle re-records the capture
+                                // on the fresh skeleton, and the next delivery's
+                                // pull lands the fresh node — the direct path's
+                                // own stale-until-recapture discipline, ADR-0062).
+                                {
+                                    let mut seen_leg_pulls: HashSet<String> = HashSet::new();
+                                    for b in bfill_refs.iter().filter(|b| {
+                                        b.per_mount
+                                            && b.use_owner.get() == lid.get()
+                                            && b.use_dyn_idx == di
+                                    }) {
+                                        if !seen_leg_pulls.insert(b.fname.to_string()) {
+                                            continue;
+                                        }
+                                        let read = branch_fill_read_expr_from(
+                                            &quote!(inst.frag),
+                                            &b.path,
+                                            b.outlet_slot,
+                                        );
+                                        let pull = fill_ref_pull_stmt(
+                                            &b.fname,
+                                            b.slot,
+                                            &read,
+                                            &quote!(self),
+                                        );
+                                        leg_rebuilds[li].push(quote! {
+                                            if let Some(inst) = self.#field.as_ref() {
+                                                #pull
+                                            }
+                                        });
+                                    }
+                                }
                                 // M18: the use-site fills mount INTO the fresh
                                 // instance at mount time — the child's outlets
                                 // take this use site's fill by name, else the
@@ -2084,6 +2140,12 @@ fn generate_component_pieces(
                         // parent's fields land on the fresh nodes in the same
                         // arm.
                         let mut arm_ref_pulls: Vec<proc_macro2::TokenStream> = Vec::new();
+                        // ADR-0063: the branch-leg shape's re-pulls ride the
+                        // SAME delivery arm — computed when the walk finds the
+                        // use site below (the guard binding `c` is the instance
+                        // the read walk roots at; a child-driven branch cycle's
+                        // fresh capture lands on the next delivery's re-pull).
+                        let mut arm_ref_pulls_mount: Vec<proc_macro2::TokenStream> = Vec::new();
                         if let Some((use_idx, site)) = component_uses
                             .iter()
                             .enumerate()
@@ -2191,6 +2253,34 @@ fn generate_component_pieces(
                                         fill_ref_pull_stmt(&b.fname, b.slot, &read, &quote!(self))
                                     }),
                             );
+                            // ADR-0063: the branch-leg shape re-pulls through
+                            // the SAME delivery arm — the guard binding `c` is
+                            // the instance the read walk roots at (the mounting
+                            // arm pulled at fresh mount; a child-driven branch
+                            // cycle's fresh capture lands on the next
+                            // delivery's re-pull).
+                            {
+                                let mut seen_mount_pulls: HashSet<String> = HashSet::new();
+                                arm_ref_pulls_mount.extend(
+                                    bfill_refs
+                                        .iter()
+                                        .filter(|b| b.use_idx == use_idx && b.per_mount)
+                                        .filter(|b| seen_mount_pulls.insert(b.fname.to_string()))
+                                        .map(|b| {
+                                            let read = branch_fill_read_expr_from(
+                                                &quote!(c.frag),
+                                                &b.path,
+                                                b.outlet_slot,
+                                            );
+                                            fill_ref_pull_stmt(
+                                                &b.fname,
+                                                b.slot,
+                                                &read,
+                                                &quote!(self),
+                                            )
+                                        }),
+                                );
+                            }
                         }
                         if sets.is_empty() {
                             // No dynamic props: nothing to do per update.
@@ -2200,6 +2290,7 @@ fn generate_component_pieces(
                                     if let Some(c) = self.#field.as_mut() {
                                         #(#sets)*
                                         ::lig_runtime::flush(c, h);
+                                        #(#arm_ref_pulls_mount)*
                                     }
                                 }
                             });
@@ -2972,11 +3063,13 @@ fn generate_component_pieces(
     // same sentinel-initialized `NodeId` contract, written by the parent's
     // own pulls. Deduped by field name: two use sites filling with the same
     // ref local share one field (the last pull wins — the direct path's own
-    // two-refs-one-local discipline).
+    // two-refs-one-local discipline). ADR-0063: the branch-leg shape's
+    // fields land the same way — the mounting arm's leg walk writes them per
+    // mount, the delivery arm re-pulls per flush.
     {
         let mut seen_bfill_fields: HashSet<String> = HashSet::new();
         for b in &bfill_refs {
-            if b.per_mount || !seen_bfill_fields.insert(b.fname.to_string()) {
+            if !seen_bfill_fields.insert(b.fname.to_string()) {
                 continue;
             }
             let fname = &b.fname;
@@ -3053,12 +3146,14 @@ fn generate_component_pieces(
         pieces.push(quote! { const #cname: u8 = #rid; });
     }
     // The ref lift (ADR-0062): the build-time pulls of the parent-state
-    // channel — the child built in the field initializers above (its
-    // build-time branch mount already ran the registered callback), so the
-    // pull resolves the recorded captures on the mounted fill's fragment.
-    // The guard keeps the sentinel when the outlet is unfilled or the
-    // branch starts unmounted; the prop-pass arm re-pulls after every
-    // delivery's flush.
+    // channel's DIRECT path — the child built in the field initializers
+    // above (its build-time branch mount already ran the registered
+    // callback), so the pull resolves the recorded captures on the mounted
+    // fill's fragment. The guard keeps the sentinel when the outlet is
+    // unfilled or the branch starts unmounted; the prop-pass arm re-pulls
+    // after every delivery's flush. ADR-0063: the branch-leg path pulls in
+    // its own two moments — the mounting arm's leg walk (after the child's
+    // build) and the delivery arm's guarded re-pull.
     let bfill_ref_pulls: Vec<proc_macro2::TokenStream> = {
         let mut seen: HashSet<String> = HashSet::new();
         bfill_refs
@@ -3358,7 +3453,8 @@ fn fill_field_name(outlet: &BranchOutlet) -> String {
 /// parent-state channel's parent-side half: the ref field the pulls write,
 /// the walk-derived capture slot, and the pieces of the read walk (child
 /// field, branch-slot path, outlet slot) the pull renders per receiver —
-/// `s` in the build body, `self` in a run arm.
+/// `s` in the build body, `self` in a run arm, the guarded `inst`/`c`
+/// instance of a per-mount use's mounting arm and delivery arm (ADR-0063).
 struct BFillRef {
     /// The use-site index into `component_uses`.
     use_idx: usize,
@@ -3377,8 +3473,16 @@ struct BFillRef {
     owner: FragmentId,
     /// The ref's hole index (the reaction-walk key).
     hole: usize,
-    /// Whether the use mounts per branch/item — the denial case.
+    /// Whether the use mounts per branch — the `Option`-instance receiver
+    /// the mounting arm's leg walk and the delivery arm address (ADR-0063;
+    /// per-ITEM shapes keep their own denial, raised in the pre-collect).
     per_mount: bool,
+    /// The use site's owner fragment — the leg the mounting arm's leg walk
+    /// meets the use on (the pull-matching key, ADR-0063).
+    use_owner: FragmentId,
+    /// The use site's dynamic index on its owner fragment (the other
+    /// pull-matching key).
+    use_dyn_idx: usize,
 }
 
 /// Every branch-internal outlet reachable from a component root through its
@@ -3664,7 +3768,20 @@ fn branch_fill_read_expr(
     outlet_slot: usize,
 ) -> proc_macro2::TokenStream {
     let field = syn::Ident::new(child_field, Span::call_site());
-    let mut read = quote! { ::core::option::Option::Some(&#recv.#field.frag) };
+    branch_fill_read_expr_from(&quote! { #recv.#field.frag }, path, outlet_slot)
+}
+
+/// The read chain from an arbitrary base fragment expression (ADR-0063):
+/// the direct path roots at `s.<field>.frag` / `self.<field>.frag`, the
+/// branch-leg receiver roots at the guarded instance binding's own fragment
+/// (`inst.frag` in the mounting arm's leg walk, `c.frag` in the delivery
+/// arm) — the same branch-slot path and fill-slot steps on both.
+fn branch_fill_read_expr_from(
+    base_frag: &proc_macro2::TokenStream,
+    path: &[usize],
+    outlet_slot: usize,
+) -> proc_macro2::TokenStream {
+    let mut read = quote! { ::core::option::Option::Some(&#base_frag) };
     for slot in path {
         read = quote! { #read.and_then(|f| f.branch(#slot)) };
     }
@@ -5007,6 +5124,53 @@ fn owner_is_list_body(module: &ViewModule, frags: &[FragInfo], owner: FragmentId
         }
     }
     false
+}
+
+/// Every fragment inside a For body's subtree — the body itself, its If
+/// legs, and the slot contents reachable below them (ADR-0063): the
+/// per-ITEM family the branch-leg ref receiver does not reach, because the
+/// item replay mounts it, not the parent's own mounting arm. Child
+/// component trees are separate fragments (roots are not entered).
+fn for_subtree_ids(module: &ViewModule) -> HashSet<u32> {
+    let mut stack: Vec<u32> = module
+        .fragments
+        .iter()
+        .flat_map(|f| f.dynamics.iter())
+        .filter_map(|d| match &d.kind {
+            DynamicKind::For(fo) => Some(fo.body.get()),
+            _ => None,
+        })
+        .collect();
+    let mut seen: HashSet<u32> = stack.iter().copied().collect();
+    while let Some(id) = stack.pop() {
+        let Some(frag) = module.fragments.get(id as usize) else {
+            continue;
+        };
+        for d in &frag.dynamics {
+            match &d.kind {
+                DynamicKind::If(i) => {
+                    if seen.insert(i.then.get()) {
+                        stack.push(i.then.get());
+                    }
+                    if let Some(el) = i.else_
+                        && seen.insert(el.get())
+                    {
+                        stack.push(el.get());
+                    }
+                }
+                DynamicKind::For(fo) if seen.insert(fo.body.get()) => {
+                    stack.push(fo.body.get());
+                }
+                DynamicKind::Slot {
+                    fallback: Some(fb), ..
+                } if seen.insert(fb.get()) => {
+                    stack.push(fb.get());
+                }
+                _ => {}
+            }
+        }
+    }
+    seen
 }
 
 /// The innermost content field of a ctx chain (M10): the use-site child
