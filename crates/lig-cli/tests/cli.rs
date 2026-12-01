@@ -336,7 +336,7 @@ fn budgets_gate_reports_the_ledger_table() {
     assert!(stdout.contains("gen_counter_bytes"), "bytes row: {stdout}");
     assert!(stdout.contains("7666"), "D-8-pinned byte count: {stdout}");
     assert!(
-        stdout.contains("all 58 row(s) within budget"),
+        stdout.contains("all 59 row(s) within budget"),
         "summary present: {stdout}"
     );
     assert!(
