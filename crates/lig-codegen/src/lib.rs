@@ -375,23 +375,12 @@ fn generate_component_pieces(
     // M14: the fallback contents of For-body outlets run PER ITEM (the
     // per-item replay mounts them and applies their item-bound binds) —
     // their reactions get no general run arms (the item addressing does
-    // not exist at flush scope; one reaction, N live items).
-    let for_body_slot_fallbacks: Vec<FragmentId> = for_bodies
-        .iter()
-        .filter_map(|b| module.fragments.get(b.get() as usize))
-        .flat_map(|body| body.dynamics.iter())
-        .filter_map(|d| match &d.kind {
-            DynamicKind::Slot {
-                fallback: Some(fb), ..
-            } => Some(*fb),
-            _ => None,
-        })
-        .collect();
-    // M27: the direct If legs of For bodies (then + else) run PER ITEM —
-    // their binds ride the item replay's branch arm and their events attach
-    // at the per-item branch mount. Like the bodies and the per-item slot
-    // fallbacks, their reactions get no general run arms (one reaction,
-    // N live items — the flush scope has no item addressing).
+    // not exist at flush scope; one reaction, N live items). M55: the
+    // fallback contents of outlets on the DIRECT If legs of For bodies run
+    // PER ITEM × PER MOUNT (the flip mounts the leg, then the outlet's own
+    // fallback onto it; the per-item replay re-applies the binds) — the same
+    // armless discipline (one reaction, N live items × M mounts; no flush
+    // addressing).
     let for_body_item_legs: Vec<FragmentId> = for_bodies
         .iter()
         .filter_map(|b| module.fragments.get(b.get() as usize))
@@ -407,6 +396,29 @@ fn generate_component_pieces(
             _ => None,
         })
         .flatten()
+        .collect();
+    let for_body_slot_fallbacks: Vec<FragmentId> = for_bodies
+        .iter()
+        .filter_map(|b| module.fragments.get(b.get() as usize))
+        .flat_map(|body| body.dynamics.iter())
+        .filter_map(|d| match &d.kind {
+            DynamicKind::Slot {
+                fallback: Some(fb), ..
+            } => Some(*fb),
+            _ => None,
+        })
+        .chain(
+            for_body_item_legs
+                .iter()
+                .filter_map(|l| module.fragments.get(l.get() as usize))
+                .flat_map(|leg| leg.dynamics.iter())
+                .filter_map(|d| match &d.kind {
+                    DynamicKind::Slot {
+                        fallback: Some(fb), ..
+                    } => Some(*fb),
+                    _ => None,
+                }),
+        )
         .collect();
     // ADR-0054 (the event lift): the event dynamics of branch-fill fragments
     // reference their parent-owned Effect reactions — those ARE the fill's
@@ -8173,7 +8185,10 @@ fn emit_item_branch_arm(
         // M52: the leg's children may be exactly the STATIC branch-fill
         // fallbacks of the leg's own component uses (the M29 callback
         // machinery is context-free — module statics + delivered values);
-        // any other child keeps the structural denial.
+        // any other child keeps the structural denial. M55: a slot outlet's
+        // OWN fallback on the leg admits too — the per-item × per-mount slot
+        // assembly mounts it onto the leg fragment at the flip (the same
+        // scalar-bind surface M14 admits on the direct item body).
         let fill_children: HashSet<u32> = leg_frag
             .dynamics
             .iter()
@@ -8185,8 +8200,17 @@ fn emit_item_branch_arm(
             .filter(|fb| subtree_is_static(module, *fb) || subtree_admits_ref_fill(module, *fb))
             .map(lig_ir::FragmentId::get)
             .collect();
+        let slot_fallbacks: HashSet<u32> = leg_frag
+            .dynamics
+            .iter()
+            .filter_map(|d| match &d.kind {
+                DynamicKind::Slot { fallback, .. } => *fallback,
+                _ => None,
+            })
+            .map(lig_ir::FragmentId::get)
+            .collect();
         for &c in &leg_frag.children {
-            if !fill_children.contains(&c.get()) {
+            if !fill_children.contains(&c.get()) && !slot_fallbacks.contains(&c.get()) {
                 return Err(CodegenError::Unsupported(
                     "structural content inside item-branch legs is not admitted — per-item \
                      composition beyond the leg's own surface is the foundation follow-up",
@@ -8453,9 +8477,211 @@ fn emit_item_branch_arm(
                         #dispose_fn(#field, ix, h);
                     });
                 }
+                DynamicKind::Slot { fallback, .. } => {
+                    // M55 (the slot-outlet follow-up every report since M10
+                    // named): a slot outlet on a DIRECT If leg of a For body
+                    // mounts its OWN fallback onto the leg's branch fragment
+                    // per item × per mount. The flip mounts the leg
+                    // (mount_branch), then this arm's `builds` mount the
+                    // fallback onto the leg fragment (branch_mut().mount_slot)
+                    // and apply the fallback's item-bound scalar binds; the
+                    // per-replay `binds` re-apply them through
+                    // slot_fallback_mut; the branch unmount's teardown
+                    // recurses into the slot (no new dispose site — the M14
+                    // discipline, mirrored on the leg). The fallback's surface
+                    // is exactly M14's: scalar binds (Text/Class/Attr/
+                    // StyleProp) reading the item/index only — events, refs,
+                    // structural content, and state reads keep the codegen
+                    // backstop.
+                    let Some(fb_id) = *fallback else {
+                        // A bare outlet with no fallback stays an empty hole
+                        // per item × per mount (the use-site fill story is the
+                        // follow-up — the backstop denies fills that would
+                        // never mount).
+                        continue;
+                    };
+                    let Some(fb_info) = frags.iter().find(|f| f.id == fb_id) else {
+                        return Err(CodegenError::Unsupported(
+                            "item-branch leg slot fallback missing from the component tree",
+                        ));
+                    };
+                    let fb_tpl = tpl_ident(prefix, fb_info.template_id);
+                    let fb_holes = hole_ident(prefix, fb_info.id.get() as usize);
+                    let fb_branches = branch_ident(prefix, fb_info.id.get() as usize);
+                    let fb_frag = &module.fragments[fb_id.get() as usize];
+                    let mut fb_binds: Vec<proc_macro2::TokenStream> = Vec::new();
+                    for (fdi, fd) in fb_frag.dynamics.iter().enumerate() {
+                        if !matches!(
+                            &fd.kind,
+                            DynamicKind::Text
+                                | DynamicKind::Class
+                                | DynamicKind::Attr { .. }
+                                | DynamicKind::StyleProp { .. }
+                        ) {
+                            return Err(CodegenError::Unsupported(
+                                "per-item slot content admits scalar binds only — events, refs, \
+                                 and structural content inside item-branch leg outlets keep the \
+                                 codegen backstop (the per-item dispatch/identity follow-ups)",
+                            ));
+                        }
+                        if !expr_state_reads(module, fd.expr).is_empty() {
+                            return Err(CodegenError::Unsupported(
+                                "state-reading binds inside per-item slot content are not \
+                                 admitted in v1 — the flush fan-out over live items is the \
+                                 follow-up",
+                            ));
+                        }
+                        let v = gen_item_expr(module, fd.expr, for_ir, item_ty)?;
+                        match &fd.kind {
+                            DynamicKind::Text => {
+                                let is_str = match module.exprs.get(fd.expr) {
+                                    lig_ir::expr::Expr::Local(l) if *l == for_ir.item => true,
+                                    lig_ir::expr::Expr::Local(l)
+                                        if for_ir.index.is_some_and(|ix| ix == *l) =>
+                                    {
+                                        false
+                                    }
+                                    other => matches!(
+                                        codegen_ty_of(module, other),
+                                        Ty::Str | Ty::List(_) | Ty::Bool
+                                    ),
+                                };
+                                if is_str {
+                                    fb_binds.push(quote! { c.set_text(h, #fdi, &(#v)); });
+                                } else {
+                                    fb_binds.push(quote! {
+                                        {
+                                            let mut buf = [0u8; 20];
+                                            c.set_text(h, #fdi, ::lig_runtime::format_i64(&mut buf, #v));
+                                        }
+                                    });
+                                }
+                            }
+                            DynamicKind::Class => {
+                                fb_binds.push(quote! { c.set_class(h, #fdi, Some(&(#v))); });
+                            }
+                            DynamicKind::Attr { key } => {
+                                let key_lit =
+                                    syn::LitStr::new(module.strings.get(*key), Span::call_site());
+                                let is_str = matches!(
+                                    codegen_ty_of(module, module.exprs.get(fd.expr)),
+                                    Ty::Str | Ty::List(_) | Ty::Bool
+                                );
+                                if is_str {
+                                    fb_binds.push(quote! {
+                                        c.set_attr(h, #fdi, #key_lit, Some(::lig_runtime::AttrVal::Str(&(#v))));
+                                    });
+                                } else {
+                                    fb_binds.push(quote! {
+                                        c.set_attr(
+                                            h,
+                                            #fdi,
+                                            #key_lit,
+                                            Some(::lig_runtime::AttrVal::Num((#v) as f64)),
+                                        );
+                                    });
+                                }
+                            }
+                            DynamicKind::StyleProp { prop } => {
+                                let prop_id = prop.get();
+                                fb_binds.push(quote! {
+                                    c.set_style_dyn(h, #fdi, &[(#prop_id, ::lig_runtime::PropVal::Raw(&(#v)))]);
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                    // The flip's build + the per-replay re-application each
+                    // live in their OWN module-level helper (mirroring the
+                    // M52 `branch_use_{build,replay}` trio) so the §9.3
+                    // cyclomatic budget of the shared `apply_item_f` stays
+                    // untouched — the apply fn calls them unconditionally
+                    // inside the transition guards. The build helper mounts
+                    // the fallback onto the freshly mounted leg fragment
+                    // (`f.branch_mut(#slot)`, the body's branch anchor for
+                    // this If) and applies the initial binds; `mount_slot` is
+                    // idempotent (a no-op on an already-mounted outlet), so a
+                    // re-flip onto the same leg skips the remount. The replay
+                    // helper re-applies the fallback's item-bound binds every
+                    // pass through `slot_fallback_mut` (unkeyed re-indexing
+                    // refreshes them exactly like the leg's own binds). The
+                    // branch unmount's teardown recurses into the slot, so no
+                    // dispose helper is needed (the M14 discipline, mirrored).
+                    let build_fn = syn::Ident::new(
+                        &format!("branch_slot_build_f{}_d{}", lid.get(), ldi),
+                        Span::call_site(),
+                    );
+                    let item_ty_lit: syn::Type =
+                        syn::parse_str(&ty_name(item_ty)).expect("valid item type");
+                    out.helpers.push(quote! {
+                        /// The flip build for a branch-in-item slot outlet
+                        /// (M55): mount the outlet's own fallback onto the
+                        /// leg's branch fragment per item × per mount, then
+                        /// apply the fallback's item-bound scalar binds —
+                        /// the M14 per-item slot assembly, mirrored on the
+                        /// leg.
+                        fn #build_fn(
+                            f: &mut ::lig_runtime::Fragment,
+                            h: &mut dyn Host,
+                            item: #item_ty_lit,
+                            index: i64,
+                        ) {
+                            if let Some(b) = f.branch_mut(#slot) {
+                                b.mount_slot(
+                                    h,
+                                    #ldi,
+                                    ::lig_runtime::SlotOrigin::Fallback,
+                                    #fb_tpl,
+                                    #fb_holes,
+                                    #fb_branches,
+                                );
+                                if let Some(c) = b.slot_fallback_mut(#ldi) {
+                                    #(#fb_binds)*
+                                }
+                            }
+                        }
+                    });
+                    builds.push(quote! {
+                        #build_fn(f, h, item.clone(), index);
+                    });
+                    // The per-replay re-application only emits when the
+                    // fallback carries item-bound binds (a static-only
+                    // fallback mounts once and never re-applies). The helper
+                    // keeps the §9.3 cyclomatic budget of the shared
+                    // `apply_item_f` untouched — the apply fn calls it
+                    // unconditionally inside the per-leg binds block.
+                    if !fb_binds.is_empty() {
+                        let replay_fn = syn::Ident::new(
+                            &format!("branch_slot_replay_f{}_d{}", lid.get(), ldi),
+                            Span::call_site(),
+                        );
+                        let item_ty_lit: syn::Type =
+                            syn::parse_str(&ty_name(item_ty)).expect("valid item type");
+                        out.helpers.push(quote! {
+                            /// The per-replay fallback-bind re-application for
+                            /// a branch-in-item slot outlet (M55): re-apply
+                            /// the fallback's item-bound scalar binds every
+                            /// replay pass through `slot_fallback_mut` —
+                            /// mounted-guarded by the outlet itself (the slot
+                            /// is `Some` only while the leg is mounted).
+                            fn #replay_fn(
+                                b: &mut ::lig_runtime::Fragment,
+                                h: &mut dyn Host,
+                                item: #item_ty_lit,
+                                index: i64,
+                            ) {
+                                if let Some(c) = b.slot_fallback_mut(#ldi) {
+                                    #(#fb_binds)*
+                                }
+                            }
+                        });
+                        binds.push(quote! {
+                            #replay_fn(b, h, item.clone(), index);
+                        });
+                    }
+                }
                 DynamicKind::If(_)
                 | DynamicKind::For(_)
-                | DynamicKind::Slot { .. }
                 | DynamicKind::Html
                 | DynamicKind::Ref
                 | DynamicKind::Children
