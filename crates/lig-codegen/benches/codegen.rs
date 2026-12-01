@@ -518,6 +518,21 @@ fn bench_codegen_branch_fill_ref(c: &mut Criterion) {
     });
 }
 
+/// Lower the branch-leg ref fixture once (ADR-0063: the branch-leg receiver —
+/// the mounting arm's guarded pull and the delivery arm's re-pull ride
+/// generate_module).
+fn bench_codegen_branch_leg_fill_ref(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/branch-leg-fill-ref/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "branch-leg-fill-ref.tsx").expect("fixture lowers");
+    c.bench_function("codegen/branch-leg-fill-ref", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("branch-leg-fill-ref codegens");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_codegen,
@@ -553,6 +568,7 @@ criterion_group!(
     bench_codegen_branch_fill_whole_style,
     bench_codegen_branch_fill_event,
     bench_codegen_branch_fill_html,
-    bench_codegen_branch_fill_ref
+    bench_codegen_branch_fill_ref,
+    bench_codegen_branch_leg_fill_ref
 );
 criterion_main!(benches);
