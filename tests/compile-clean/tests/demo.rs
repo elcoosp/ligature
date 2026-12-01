@@ -10,10 +10,10 @@ use compile_clean::{
     for_event_dodec, for_event_hepta, for_event_hexa, for_event_item_branch, for_event_nested,
     for_event_nono, for_event_octo, for_event_penta, for_event_quad, for_event_tredec,
     for_event_undec, for_keyed, for_list, item_branch_component, item_branch_fill_ref,
-    item_branch_fill_ref_composed, item_fill_ref, list_component, list_slot, nested_item_fill_ref,
-    per_mount_fill_ref, per_mount_nested_fill_ref, show_else, slots_branch_component,
-    slots_branch_outlet, slots_component, slots_dynamic, slots_named, slots_nested,
-    slots_structural, template_ref, v_model,
+    item_branch_fill_ref_composed, item_branch_slot, item_fill_ref, list_component, list_slot,
+    nested_item_fill_ref, per_mount_fill_ref, per_mount_nested_fill_ref, show_else,
+    slots_branch_component, slots_branch_outlet, slots_component, slots_dynamic, slots_named,
+    slots_nested, slots_structural, template_ref, v_model,
 };
 use lig_runtime::{EvData, SlotOrigin, key_hash};
 use mock_host::{Commit, MockHost};
@@ -6026,4 +6026,114 @@ fn composed_item_branch_fill_ref_pulls_per_item_per_mount_through_the_composed_a
     // composed demo pins it through the composed one. (The branch-unmount
     // drain of the leg ref store is a separate dispose-path gap — carried,
     // unchanged, see the M54 report's remaining-gaps.)
+}
+
+#[test]
+fn item_branch_slot_mounts_its_fallback_per_item_per_mount() {
+    // The branch-in-item slot outlet (ADR-0069, M55 — the slot-outlet
+    // follow-up every milestone report since M10 named: M14 "Outlets inside
+    // list-item BRANCHES stay denied … per-item × per-mount composition is
+    // the follow-up"; M52/M53/M54 carried "Branch-in-item slot composition
+    // keeps the sticky `LIG-E001` denial — the slot-outlet follow-up is its
+    // own mechanism"). The committed `item_branch_slot` unit — the same
+    // artifact the parity gate byte-pins on both frontend legs — built on
+    // the mock host. A `<Slot>` outlet on the then leg of a `Show` inside a
+    // keyed `For` body mounts its own fallback onto the leg's branch
+    // fragment per item × per mount: the flip mounts the leg (mount_branch),
+    // then mounts the fallback onto it (branch_mut().mount_slot) and applies
+    // the fallback's item-bound binds; the per-item replay re-applies them
+    // through slot_fallback_mut; a keyed move repositions the SAME item
+    // (zero rebuilds, the fallback rides the leg fragment); remove + insert
+    // drop the outgoing leg (its teardown recurses into the slot) and mount
+    // the fresh item's own fallback.
+    let mut h = MockHost::new();
+    let mut app = item_branch_slot::App::build(&mut h, item_branch_slot::AppProps::default());
+    // Build: alpha (len > 1) flipped the then leg (the slot fallback mounted
+    // onto the leg's branch fragment, its text bound to "alpha"); b (len 1)
+    // flipped the else leg (the `<i class="mini">b</i>`).
+    let alpha_fb = app
+        .frag
+        .list_item(0, 0)
+        .expect("alpha's item mounted")
+        .branch(0)
+        .expect("alpha's then leg mounted")
+        .slot_fallback(0)
+        .expect("alpha's slot fallback mounted")
+        .hole(0);
+    assert_eq!(
+        h.text_of(alpha_fb),
+        Some("alpha"),
+        "the flip mounted the fallback and applied the item-bound bind (alpha)"
+    );
+    // b (len 1) flipped the else leg — a static `<i class="mini">short</i>`
+    // (no slot outlet on the else leg, no item-bound bind; the static text
+    // rides the template, so only the branch mount is asserted).
+    assert!(
+        app.frag
+            .list_item(0, 1)
+            .expect("b's item mounted")
+            .branch(0)
+            .is_some(),
+        "b's else leg mounted (the flip owns the per-item × per-mount branch)"
+    );
+    // A keyed move: the LIS plan repositions the SAME item fragment (M13),
+    // so the leg's branch fragment — and the slot fallback mounted on it —
+    // rides the move (zero rebuilds).
+    let creates = h.count_kind("Create");
+    app.set_items(vec!["b".into(), "alpha".into()]);
+    lig_runtime::flush(&mut app, &mut h);
+    assert_eq!(
+        h.count_kind("Create"),
+        creates,
+        "a keyed move rebuilds nothing (per-item identity survives reorders)"
+    );
+    let alpha_moved = app
+        .frag
+        .list_item(0, 1)
+        .expect("alpha repositioned to index 1")
+        .branch(0)
+        .expect("alpha's then leg still mounted")
+        .slot_fallback(0)
+        .expect("alpha's slot fallback rode the move")
+        .hole(0);
+    assert_eq!(
+        alpha_moved, alpha_fb,
+        "the SAME fallback node rode the move"
+    );
+    // Remove + insert: the outgoing item's leg unmounts (its teardown
+    // recurses into the slot — no new dispose site), and the fresh item's
+    // flip mounts its own fallback.
+    app.set_items(vec!["gamma".into(), "alpha".into()]);
+    lig_runtime::flush(&mut app, &mut h);
+    let alpha_kept = app
+        .frag
+        .list_item(0, 1)
+        .expect("alpha survived the remove + insert")
+        .branch(0)
+        .expect("alpha's then leg still mounted")
+        .slot_fallback(0)
+        .expect("alpha's slot fallback survived (keyed identity)")
+        .hole(0);
+    assert_eq!(
+        alpha_kept, alpha_fb,
+        "alpha's fallback survived the remove + insert (keyed identity)"
+    );
+    let gamma_fb = app
+        .frag
+        .list_item(0, 0)
+        .expect("gamma's item mounted")
+        .branch(0)
+        .expect("gamma's then leg mounted")
+        .slot_fallback(0)
+        .expect("gamma's slot fallback mounted")
+        .hole(0);
+    assert_eq!(
+        h.text_of(gamma_fb),
+        Some("gamma"),
+        "the fresh item's flip mounted its own fallback (per item × per mount)"
+    );
+    assert_ne!(
+        gamma_fb, alpha_fb,
+        "distinct items mount distinct fallback nodes"
+    );
 }
