@@ -9,8 +9,8 @@ use compile_clean::{
     for_composed_content, for_event, for_event_composed, for_event_cube, for_event_dec,
     for_event_dodec, for_event_hepta, for_event_hexa, for_event_item_branch, for_event_nested,
     for_event_nono, for_event_octo, for_event_penta, for_event_quad, for_event_tredec,
-    for_event_undec, for_keyed, for_list, item_fill_ref, list_component, list_slot,
-    nested_item_fill_ref, per_mount_fill_ref, per_mount_nested_fill_ref, show_else,
+    for_event_undec, for_keyed, for_list, item_branch_component, item_fill_ref, list_component,
+    list_slot, nested_item_fill_ref, per_mount_fill_ref, per_mount_nested_fill_ref, show_else,
     slots_branch_component, slots_branch_outlet, slots_component, slots_dynamic, slots_named,
     slots_nested, slots_structural, template_ref, v_model,
 };
@@ -5677,5 +5677,124 @@ fn event_branch_fill_attaches_the_record_and_dispatches_through_the_parent() {
     assert_eq!(
         app.tag, "y",
         "the fresh record dispatches through the parent after the cycle"
+    );
+}
+
+/// The M52 lift end to end (docs/m51/REPORT.md, "Remaining gaps / risks",
+/// first bullet: "the frontends deny its component uses outright, so the
+/// receiver is unreachable until a frontend lift of its own"): the
+/// committed `item_branch_component` unit — the same artifact the parity
+/// gate byte-pins on both frontend legs — built on the mock host. A use on
+/// EACH leg of an item branch (the then leg's `Panel`, the else leg's
+/// `Badge`): the flip builds per item × per mount (the M27 arm grows the
+/// M10 rebuild), the keyed plan mirrors BOTH stores without building
+/// (insert slots `None`, remove tears down, move repositions), and the
+/// per-item props re-apply per replay pass through the children helpers.
+#[test]
+fn item_branch_component_mounts_per_item_per_mount() {
+    let mut h = MockHost::new();
+    let mut app =
+        item_branch_component::App::build(&mut h, item_branch_component::AppProps::default());
+    // Build: the first flush ran the reconcile — alpha (len > 1) flipped the
+    // then leg (the Panel built + stored), b flipped the else leg (the
+    // Badge built + stored). Each store slots per item.
+    assert_eq!(app.panel.len(), 2, "the then store stays in lockstep");
+    assert_eq!(app.badge.len(), 2, "the else store stays in lockstep");
+    let alpha = app.panel[0]
+        .as_ref()
+        .expect("alpha's flip is on: the Panel built");
+    assert!(
+        app.frag
+            .list_item(0, 0)
+            .expect("alpha's item fragment")
+            .branch_is(0),
+        "alpha's flip mounted the then leg on the item fragment"
+    );
+    let alpha_text_node = alpha.frag.hole(0);
+    assert_eq!(
+        h.text_of(alpha_text_node),
+        Some("alpha"),
+        "the then instance's per-item props applied (the children helper ran at the flip)"
+    );
+    assert!(
+        app.panel[1].is_none(),
+        "b's then slot stays empty (the flip owns the build)"
+    );
+    let badge_b = app.badge[1]
+        .as_ref()
+        .expect("b's flip is off: the Badge built");
+    let badge_text_node = badge_b.frag.hole(0);
+    assert_eq!(
+        h.text_of(badge_text_node),
+        Some("b"),
+        "the else instance's per-item props applied"
+    );
+    assert!(app.badge[0].is_none(), "alpha's else slot stays empty");
+    // A keyed move: the LIS plan repositions the SAME instances with their
+    // items (M13) — zero rebuilds, the stores ride the move mirrors.
+    let creates = h.count_kind("Create");
+    app.set_items(vec!["b".into(), "alpha".into()]);
+    lig_runtime::flush(&mut app, &mut h);
+    assert_eq!(
+        h.count_kind("Create"),
+        creates,
+        "a keyed move rebuilds nothing (per-item identity survives reorders)"
+    );
+    let alpha_moved = app.panel[1]
+        .as_ref()
+        .expect("alpha repositioned to index 1");
+    assert_eq!(
+        alpha_moved.frag.hole(0),
+        alpha_text_node,
+        "the move mirror repositioned the SAME instance (its own nodes rode along)"
+    );
+    assert_eq!(
+        h.text_of(alpha_moved.frag.hole(0)),
+        Some("alpha"),
+        "alpha's props re-applied with the item substituted after the move"
+    );
+    assert_eq!(
+        h.text_of(
+            app.badge[0]
+                .as_ref()
+                .expect("b repositioned to index 0")
+                .frag
+                .hole(0)
+        ),
+        Some("b"),
+        "b's else instance moved with its item"
+    );
+    // Remove + insert: alpha tears down with its store entries (the remove
+    // mirror walks BOTH stores); "c" inserts — the plan slots `None` into
+    // both stores and the replay pass's flip mounts the else leg, building
+    // the Badge with the fresh item's props.
+    let destroys = h.count_kind("Destroy");
+    app.set_items(vec!["b".into(), "c".into()]);
+    lig_runtime::flush(&mut app, &mut h);
+    assert!(
+        h.count_kind("Destroy") > destroys,
+        "the removed item's instance tore down with the item"
+    );
+    assert!(
+        app.panel[1].is_none(),
+        "the fresh item's then slot stays empty (its flip is off)"
+    );
+    let badge_c = app.badge[1]
+        .as_ref()
+        .expect("the replay pass built c's Badge at the flip");
+    assert_eq!(
+        h.text_of(badge_c.frag.hole(0)),
+        Some("c"),
+        "the fresh item's props applied in the same replay pass that mounted its flip"
+    );
+    assert_eq!(
+        app.panel.len(),
+        2,
+        "the stores stay in lockstep with the items"
+    );
+    assert_eq!(
+        app.badge.len(),
+        2,
+        "the stores stay in lockstep with the items"
     );
 }
