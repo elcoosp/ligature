@@ -352,7 +352,8 @@ fn samples_for(name: &str) -> usize {
         | "codegen_branch_fill_whole_style"
         | "codegen_branch_fill_event"
         | "codegen_branch_fill_html"
-        | "codegen_branch_fill_ref" => 40,
+        | "codegen_branch_fill_ref"
+        | "codegen_branch_leg_fill_ref" => 40,
         "runtime_instantiate"
         | "runtime_update_mask"
         | "runtime_mount_lifecycle"
@@ -600,6 +601,15 @@ fn branch_fill_html_source(root: &Path) -> String {
 /// source.
 fn branch_fill_ref_source(root: &Path) -> String {
     let path = root.join("fixtures/conformance/branch-fill-ref/input.solid.tsx");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// The branch-leg ref fixture (the ADR-0063 codegen bench's workload: the
+/// branch-leg receiver — the mounting arm's guarded pull and the delivery
+/// arm's re-pull), read from the committed fixture so the gate and the
+/// parity harness share one source.
+fn branch_leg_fill_ref_source(root: &Path) -> String {
+    let path = root.join("fixtures/conformance/branch-leg-fill-ref/input.solid.tsx");
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
@@ -1047,6 +1057,14 @@ fn measure(name: &str, root: &Path) -> f64 {
                 black_box(u);
             })
         }
+        "codegen_branch_leg_fill_ref" => {
+            let src = branch_leg_fill_ref_source(root);
+            let m = lig_parse_solid::lower_module(&src, "branch-leg-fill-ref.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
         "codegen_for_composed_content" => {
             let src = for_composed_content_source(root);
             let m = lig_parse_solid::lower_module(&src, "for-composed-content.tsx").expect("lower");
@@ -1217,6 +1235,7 @@ const REGISTRY: &[&str] = &[
     "codegen_branch_fill_event",
     "codegen_branch_fill_html",
     "codegen_branch_fill_ref",
+    "codegen_branch_leg_fill_ref",
     "session_compile_counter",
     "session_observe",
     "session_emit_mem",
@@ -1435,9 +1454,10 @@ mod tests {
         // codegen_branch_fill_event, the dodec-list zone lifts with
         // codegen_for_event_dodec, the tredec-list zone lifts with
         // codegen_for_event_tredec, the html lift adds
-        // codegen_branch_fill_html, and the ref lift adds
-        // codegen_branch_fill_ref), all named, no dupes.
-        assert_eq!(REGISTRY.len(), 53);
+        // codegen_branch_fill_html, the ref lift adds
+        // codegen_branch_fill_ref, and the branch-leg receiver adds
+        // codegen_branch_leg_fill_ref), all named, no dupes.
+        assert_eq!(REGISTRY.len(), 54);
         let mut sorted: Vec<_> = REGISTRY.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
