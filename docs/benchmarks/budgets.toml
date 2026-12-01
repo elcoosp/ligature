@@ -513,3 +513,13 @@ name = "codegen_item_branch_component"
 metric = "time"
 budget = 12000.0
 note = "M52 reference median 2028.8 µs (codegen/item-branch-component bench); ≈5.9× headroom"
+
+# M53 (the branch-in-item leg fill-ref receiver): the per-use ref store
+# (`ref_{name}_f{leg}_d{di}`), the keyed plan's no-pull mirrors (insert/move/
+# remove), the flip's `branch_use_build` pull, and the replay's re-pull ride
+# generate_module on top of the M52 lift.
+[[budget]]
+name = "codegen_item_branch_fill_ref"
+metric = "time"
+budget = 13000.0
+note = "M53 reference median 2449.6 µs (codegen/item-branch-fill-ref bench); ≈5.3× headroom"
