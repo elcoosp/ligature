@@ -1068,11 +1068,17 @@ export function Panel({ flag }) {
 }
 
 #[test]
-fn child_branch_outlet_fill_with_ref_stays_denied() {
-    // The moved boundary (ADR-0054): the record channel carries event
-    // records — the callback still cannot capture parent refs (ADR-0024 §4),
-    // so a ref inside a branch-outlet fill keeps one precise denial; the
-    // boundary moves, it does not disappear.
+fn child_branch_outlet_fill_with_ref_compiles_through_the_capture_mirror() {
+    // The moved boundary (ADR-0062): the M29-era pin said "ref-carrying fill
+    // content for a branch outlet stays denied" — the parent-state channel
+    // delivers that carried gap. The ref now COMPILES: the callback records
+    // the mounted fill hole's node on the fill fragment
+    // (`Fragment::capture_ref`, overwrite-per-slot idempotence) and the
+    // parent's own code pulls it (`Fragment::captured_ref` through the
+    // child's fill container) at build and after each delivery's flush — the
+    // callback never touches parent state (ADR-0024 §4). The boundary moves,
+    // it does not disappear: a ref on a per-mount use's branch-fill keeps
+    // the precise denial (`ref_on_a_per_mount_use_branch_fill_stays_denied`).
     let src = r#"import { Show } from "solid-js";
 export function App() {
   let box;
@@ -1090,15 +1096,62 @@ export function Panel({ flag }) {
   );
 }
 "#;
-    let module = lig_parse_solid::lower_module(src, "branchfill_ref.tsx").expect("lower");
+    let module = lig_parse_solid::lower_module(src, "branchfill_ref_mirror.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    assert!(
+        text.contains(".capture_ref("),
+        "the callback records the mounted hole on the fill fragment: {text}"
+    );
+    assert!(
+        text.contains(".captured_ref("),
+        "the parent pulls the capture through the child's fill container: {text}"
+    );
+    assert!(
+        text.contains("pub ref_box:"),
+        "the parent declares the ref field the effects read: {text}"
+    );
+}
+
+#[test]
+fn ref_on_a_per_mount_use_branch_fill_stays_denied() {
+    // The boundary that does NOT move (ADR-0062): a use on a branch leg
+    // (per-item/per-mount) may not exist at the parent's build, and the
+    // pull walk has no receiver for an `Option` instance — the parent-state
+    // channel wires the single-use shape and keeps this one precise denial
+    // (fail-closed — the M2 rule).
+    let src = r#"import { Show, For } from "solid-js";
+export function App() {
+  let box;
+  const [on, setOn] = createSignal(true);
+  const [rows, setRows] = createSignal(["a"]);
+  return (
+    <Show when={on()}>
+      <For each={rows()}>
+        {(_row) => (
+          <Panel flag={on()} header={<b ref={box}>hit</b>} />
+        )}
+      </For>
+    </Show>
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_ref_permount.tsx").expect("lower");
     let err = lig_codegen::generate_module(&module)
-        .expect_err("ref-carrying fill content for a branch outlet stays denied");
+        .expect_err("a ref on a per-mount use's branch-fill keeps the precise denial");
     assert!(
         err.to_string().contains(
-            "the branch-fill callback mounts parent statics, applies delivered values, \
-             attaches parent-owned event records and applies delivered html only"
+            "a ref inside a per-mount (branch or list-item) use's branch-fill \
+             keeps the precise denial"
         ),
-        "the precise reason names the protocol boundary: {err}"
+        "the precise reason names the per-mount boundary: {err}"
     );
 }
 
@@ -1492,6 +1545,78 @@ export function Panel({ flag }) {
         err.to_string()
             .contains("html binds must lower to strings in v1"),
         "the precise codegen reason names the html rule: {err}"
+    );
+}
+
+#[test]
+fn child_branch_outlet_fill_with_ref_compiles_and_pulls_the_capture() {
+    // The ref lift for branch-fill content (ADR-0062 — the M47 report's
+    // carried gap, quoted: "Refs in branch-mount fills keep the precise
+    // denial — the callback cannot capture parent refs (ADR-0024 §4); the
+    // parent-state channel stays a real design, unstarted (carried,
+    // unchanged)"). The plan's acceptance, pinned: a `ref={local}` inside a
+    // branch-outlet fill COMPILES — the capture is the mounted fill hole's
+    // node, recorded on the mounted fill's own fragment by the callback's
+    // capture section (`Fragment::capture_ref` — the record channel's
+    // die-with-the-fill discipline, ADR-0054, pointed the other way: the
+    // captured NODE is the data, and it travels child → parent), and the
+    // parent's ref field pulls it through the child's fill container
+    // (`Fragment::captured_ref` on the walk the parent addresses: the child
+    // unit field's fragment, the branch, the fill) at build and again in the
+    // prop-pass arm after each delivery's flush. The callback cannot write
+    // parent state (ADR-0024 §4) — it never does: the mirror lives on the
+    // fill fragment, and the pull is the parent's own code.
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  const [on, setOn] = createSignal(true);
+  const [tag, setTag] = createSignal("in");
+  let mark;
+  return (
+    <Panel flag={on()} header={<b ref={mark}>{tag()}</b>} />
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_ref.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    // The parent registers the state-carrying callback (the value half still
+    // rides the mirrors) and the child exposes the per-outlet setter.
+    assert!(
+        text.contains("as ::lig_runtime::BranchFill"),
+        "the parent registers the branch-fill callback: {text}"
+    );
+    assert!(
+        text.contains("set_fill_vals_f"),
+        "the child exposes the generic per-outlet value setter: {text}"
+    );
+    // The callback's capture section records the fill hole's node on the
+    // mounted fill's own fragment — keyed by the walk-derived capture slot.
+    assert!(
+        text.contains(".capture_ref("),
+        "the callback records the mounted hole on the fill fragment: {text}"
+    );
+    // The parent's ref field exists (the sentinel-initialized Ctx field the
+    // effect arms read) and the pull resolves the capture through the child.
+    assert!(
+        text.contains("pub ref_mark:"),
+        "the parent declares the ref field the effects read: {text}"
+    );
+    assert!(
+        text.contains(".captured_ref("),
+        "the parent pulls the capture through the child's fill container: {text}"
+    );
+    // The capture rides the callback next to the delivered-value arms (the
+    // value tick re-runs the whole body — mount idempotence + re-record).
+    assert!(
+        text.contains("fill(h, b, &self.fill_vals_f") && text.contains("_BFILL_D"),
+        "the value tick passes the outlet's mirrors: {text}"
     );
 }
 
