@@ -628,6 +628,10 @@ fn generate_component_pieces(
                 .push((di, sanitize(module.strings.get(*name))));
         }
     }
+    // The For-subtree id set (ADR-0063/0064/0065): the per-item family the
+    // ref receivers classify — computed once, shared by the instance-store
+    // declarations and the branch-fill ref pre-collect.
+    let under_for = for_subtree_ids(module);
     for use_site in &component_uses {
         let (field, comp_idx) = (&use_site.field, use_site.comp_idx);
         let Some(decl) = module.components.get(comp_idx) else {
@@ -653,11 +657,33 @@ fn generate_component_pieces(
         // list-body check comes FIRST: `ctx_of` classifies a For body as a
         // `Branch` ctx, but a direct item-body use is NOT a per-mount branch
         // use — the branch-in-item case is denied at the frontend.)
+        // ADR-0065 per-item² instance identity: a use on a NESTED list body
+        // (its For hangs on a self-reconciled list body — the M28 inner
+        // replay's shape) owns a `Vec<Vec<Option<Child>>>` — the squared
+        // store, outer index × inner index; the outer reconcile mirrors the
+        // outer plan ops and the inner reconcile (the per-outer-item slices
+        // as params) the inner ones.
         if owner_is_list_body(module, &frags, use_site.owner) {
-            struct_fields.push(quote! {
-                pub #fname: ::alloc::vec::Vec<::core::option::Option<#child_ty>>
-            });
-            init_fields.push(quote! { #fname: ::alloc::vec::Vec::new() });
+            let nested = !for_body_host_is_self_reconciled(module, use_site.owner, &under_for)
+                && for_body_host_is_nested_self_reconciled(
+                    module,
+                    &frags,
+                    use_site.owner,
+                    &under_for,
+                );
+            if nested {
+                struct_fields.push(quote! {
+                    pub #fname: ::alloc::vec::Vec<
+                        ::alloc::vec::Vec<::core::option::Option<#child_ty>>,
+                    >
+                });
+                init_fields.push(quote! { #fname: ::alloc::vec::Vec::new() });
+            } else {
+                struct_fields.push(quote! {
+                    pub #fname: ::alloc::vec::Vec<::core::option::Option<#child_ty>>
+                });
+                init_fields.push(quote! { #fname: ::alloc::vec::Vec::new() });
+            }
         } else if matches!(
             ctx_of(module, &frags, &ctx_map, use_site.owner),
             Ctx::Branch { .. }
@@ -777,19 +803,22 @@ fn generate_component_pieces(
     // ADR-0064 splits the per-item family: the DIRECT list-body use (the
     // M13 store) rides the item-slot receiver — the reconcile's insert arm
     // pulls through the fresh instance and the replay re-pulls per item —
-    // while the deeper per-item shapes (a branch-in-item leg — whose
-    // component uses the frontends deny outright — and a nested list's
-    // body, whose reconcile rides the item replay with no component store
-    // to mirror) keep the precise denial.
+    // and ADR-0065 lifts the NESTED list-body half (the M28 inner replay's
+    // shape: the squared M13 store, one outer index × one inner index).
+    // The remaining deeper per-item shapes (a branch-in-item leg — whose
+    // component uses the frontends deny outright — and a cube-deeper list's
+    // body, which the per-item² store does not reach) keep the precise
+    // denial.
     let mut bfill_refs: Vec<BFillRef> = Vec::new();
-    let under_for = for_subtree_ids(module);
     for (ui, u) in component_uses.iter().enumerate() {
         // Per-item in the ADR-0064 sense: the use's owner sits inside some
         // For body's subtree. The split: a use whose owner IS the For body
         // of a list this component reconciles itself (the For's own host
         // fragment outside every For subtree — the M13 store's shape, plain
-        // or composed) rides the item-slot receiver; the deeper shapes keep
-        // the precise denial below.
+        // or composed) rides the item-slot receiver; a use whose owner is a
+        // For body hosted on a self-reconciled list body (the M28 inner
+        // replay's shape) rides the nested item-slot receiver; the deeper
+        // shapes keep the precise denial below.
         let per_item = under_for.contains(&u.owner.get());
         // Per-mount in the ADR-0063 sense: the use sits on a branch leg
         // outside any list body (the `Option` instance field the mounting
@@ -804,6 +833,17 @@ fn generate_component_pieces(
         let item_slot = per_item
             && owner_is_list_body(module, &frags, u.owner)
             && for_body_host_is_self_reconciled(module, u.owner, &under_for);
+        // The NESTED item-slot receiver's family guard (ADR-0065): the
+        // owner must be a For body whose HOST fragment is itself a
+        // self-reconciled list body — the outer list the parent's own
+        // reconcile addresses, so the per-item² store keys outer index ×
+        // inner index off the outer reconcile's plan ops. A cube-deeper
+        // body's host is another nested/cube body — the store does not
+        // reach it.
+        let nested_item_slot = per_item
+            && !item_slot
+            && owner_is_list_body(module, &frags, u.owner)
+            && for_body_host_is_nested_self_reconciled(module, &frags, u.owner, &under_for);
         let Some(child_root) = module.component_root(ComponentId::new(u.comp_idx as u32)) else {
             continue;
         };
@@ -817,14 +857,16 @@ fn generate_component_pieces(
                         "ref must be a local binding in v1",
                     ));
                 };
-                if per_item && !item_slot {
+                if per_item && !item_slot && !nested_item_slot {
                     return Err(CodegenError::Unsupported(
-                        "a ref inside a deeper item subtree's (or a branch-in-item leg's) \
-                         branch-fill keeps the precise denial in v1 (a nested list's body \
-                         mounts per item × per item through the item replay — no component \
-                         store exists there to mirror — and a branch-in-item leg's component \
-                         uses are denied at the frontends) — the direct list-body shape \
-                         rides the item-slot receiver (ADR-0064)",
+                        "a ref inside a branch-in-item leg's (or a cube-deeper item \
+                         subtree's) branch-fill keeps the precise denial in v1 (a \
+                         branch-in-item leg's component uses are denied at the frontends, \
+                         and a cube-deeper list's body mounts per item³ through the cube \
+                         replay — the per-item² store does not reach it) — the direct \
+                         list-body shape rides the item-slot receiver (ADR-0064) and the \
+                         nested list-body shape rides the nested item-slot receiver \
+                         (ADR-0065)",
                     ));
                 }
                 // The per-item ref field keys per use site (the M13 store it
@@ -863,6 +905,7 @@ fn generate_component_pieces(
                     hole,
                     per_mount,
                     per_item,
+                    nested_item: nested_item_slot,
                     use_owner: u.owner,
                     use_dyn_idx: u.dyn_idx as usize,
                 });
@@ -1470,20 +1513,33 @@ fn generate_component_pieces(
                             // list drains the stores (idempotent, like the
                             // Option takes: `drain` on an empty vec is a
                             // no-op).
-                            for field in subtree_list_body_use_fields(
+                            for (field, nested) in subtree_list_body_use_fields(
                                 module,
                                 &frags,
                                 *lid,
                                 &component_field_map,
                             ) {
                                 let field = syn::Ident::new(&field, Span::call_site());
-                                leg_disposes[li].push(quote! {
-                                    for inst in self.#field.drain(..) {
-                                        if let Some(c) = inst {
-                                            c.frag.teardown(h);
+                                // ADR-0065: the squared stores drain one
+                                // dimension deeper — every inner instance's
+                                // roots hang in the dying items' holes too.
+                                if nested {
+                                    leg_disposes[li].push(quote! {
+                                        for inners in self.#field.drain(..) {
+                                            for inst in inners.into_iter().flatten() {
+                                                inst.frag.teardown(h);
+                                            }
                                         }
-                                    }
-                                });
+                                    });
+                                } else {
+                                    leg_disposes[li].push(quote! {
+                                        for inst in self.#field.drain(..) {
+                                            if let Some(c) = inst {
+                                                c.frag.teardown(h);
+                                            }
+                                        }
+                                    });
+                                }
                             }
                         }
                         // The branch-time slot assembly (M10/M11): outlets
@@ -1985,6 +2041,11 @@ fn generate_component_pieces(
                             &format!("reconcile_f{}", for_ir.body.get()),
                             Span::call_site(),
                         );
+                        // ADR-0065: the nested list families hanging on this
+                        // body — the per-item² component uses and ref pulls
+                        // the outer reconciles mirror and the apply threads.
+                        let nested_families =
+                            nested_list_families(module, for_ir, &component_field_map, &bfill_refs);
                         if ctx == Ctx::Direct {
                             // Direct-rooted list (M0 shape, byte-stable): the
                             // reconcile is a `&mut self` method addressing
@@ -2005,6 +2066,7 @@ fn generate_component_pieces(
                                 &prefix,
                                 &body_uses,
                                 &ItemRefPull::for_body(&bfill_refs, for_ir.body),
+                                &nested_families,
                             )?);
                         } else {
                             // Composed list (M8 — branch-in-content and
@@ -2090,8 +2152,24 @@ fn generate_component_pieces(
                                         quote! { &mut self.#fname }
                                     })
                                     .collect();
+                            // ADR-0065: the nested families' squared stores
+                            // and ref fields ride the call as `&mut` params
+                            // (the outer dimension — the inner slices pass
+                            // through the apply).
+                            let mut nested_inst_args: Vec<proc_macro2::TokenStream> = Vec::new();
+                            let mut nested_ref_args: Vec<proc_macro2::TokenStream> = Vec::new();
+                            for fam in &nested_families {
+                                for u in &fam.uses {
+                                    let field = syn::Ident::new(&u.field, Span::call_site());
+                                    nested_inst_args.push(quote! { &mut self.#field });
+                                }
+                                for r in &fam.refs {
+                                    let fname = &r.fname;
+                                    nested_ref_args.push(quote! { &mut self.#fname });
+                                }
+                            }
                             let call = quote! {
-                                Self::#method(h, #recv, #slot, items, #(#read_args,)* #(#inst_args,)* #(#ref_call_args,)* #(#legs_call_args,)*);
+                                Self::#method(h, #recv, #slot, items, #(#read_args,)* #(#inst_args,)* #(#ref_call_args,)* #(#legs_call_args,)* #(#nested_inst_args,)* #(#nested_ref_args,)*);
                             };
                             let scoped = ctx_scope(&ctx, call);
                             run_arms.push(quote! {
@@ -2110,13 +2188,20 @@ fn generate_component_pieces(
                                 &prefix,
                                 &body_uses,
                                 &ItemRefPull::for_body(&bfill_refs, for_ir.body),
+                                &nested_families,
                             )?);
                         }
                         if for_ir.key.is_some() {
                             key_methods.push(emit_key_method(module, for_ir, &item_ty)?);
                         }
-                        let (apply_fns, fire_fns) =
-                            emit_item_method(module, &frags, &prefix, for_ir, &item_ty)?;
+                        let (apply_fns, fire_fns) = emit_item_method(
+                            module,
+                            &frags,
+                            &prefix,
+                            for_ir,
+                            &item_ty,
+                            &nested_families,
+                        )?;
                         item_methods.extend(apply_fns);
                         item_fire_fns.extend(fire_fns);
                     }
@@ -3115,7 +3200,10 @@ fn generate_component_pieces(
     // receiver's fields are a `Vec<Option<NodeId>>` PER USE SITE (the M13
     // store's ref contract — the reconcile's mirrors keep it in lockstep
     // with the instance store), keyed `ref_{name}_f{owner}_d{dyn}`; the
-    // store starts empty (items mount on the first reconcile).
+    // store starts empty (items mount on the first reconcile). ADR-0065:
+    // the NESTED item-slot receiver's fields are a `Vec<Vec<Option<NodeId>>>`
+    // (the squared contract — outer index × inner index, mirroring the
+    // squared instance store).
     {
         let mut seen_bfill_fields: HashSet<String> = HashSet::new();
         for b in &bfill_refs {
@@ -3123,7 +3211,16 @@ fn generate_component_pieces(
                 continue;
             }
             let fname = &b.fname;
-            if b.per_item {
+            if b.nested_item {
+                struct_fields.push(quote! {
+                    pub #fname: ::alloc::vec::Vec<
+                        ::alloc::vec::Vec<
+                            ::core::option::Option<::lig_runtime::NodeId>,
+                        >,
+                    >
+                });
+                init_fields.push(quote! { #fname: ::alloc::vec::Vec::new() });
+            } else if b.per_item {
                 struct_fields.push(quote! {
                     pub #fname: ::alloc::vec::Vec<
                         ::core::option::Option<::lig_runtime::NodeId>,
@@ -3542,6 +3639,13 @@ struct BFillRef {
     /// the replay's re-pull. Mutually exclusive with `per_mount` (an
     /// item-subtree owner is never a branch-leg owner outside the subtree).
     per_item: bool,
+    /// Whether the use mounts per item × per item — the NESTED item-slot
+    /// receiver the M28 inner replay's reconcile addresses (ADR-0065): the
+    /// per-use ref fields are a `Vec<Vec<Option<NodeId>>>` (outer index ×
+    /// inner index), the outer reconcile mirrors the outer dimension and
+    /// the inner reconcile takes the per-outer-item slices as params.
+    /// Implies `per_item`.
+    nested_item: bool,
     /// The use site's owner fragment — the leg the mounting arm's leg walk
     /// meets the use on (the pull-matching key, ADR-0063), and the For body
     /// the item-slot receiver's reconcile keys on (ADR-0064).
@@ -5366,17 +5470,40 @@ fn for_body_host_is_self_reconciled(
     body: FragmentId,
     under_for: &HashSet<u32>,
 ) -> bool {
+    for_body_hosts(module, body).all(|host| !under_for.contains(&host.get()))
+}
+
+/// Every fragment carrying a For dynamic whose body is `body` (the HOST
+/// fragments — the read the family guards walk upstream through).
+fn for_body_hosts(module: &ViewModule, body: FragmentId) -> impl Iterator<Item = FragmentId> {
     module
         .fragments
         .iter()
         .enumerate()
-        .flat_map(|(fi, f)| {
+        .flat_map(move |(fi, f)| {
             f.dynamics.iter().filter_map(move |d| match &d.kind {
                 DynamicKind::For(fo) if fo.body == body => Some(FragmentId::new(fi as u32)),
                 _ => None,
             })
         })
-        .all(|host| !under_for.contains(&host.get()))
+}
+
+/// Whether every For whose body is `body` hangs on a SELF-RECONCILED list
+/// body (ADR-0065): the host is itself a For body the parent's own
+/// reconcile addresses (`reconcile_f` — its host sits outside every For
+/// subtree), so the per-item² store can key outer index × inner index off
+/// the outer reconcile's own plan ops. A For hosted deeper (a cube body's
+/// host) or on a branch inside an item subtree keeps the denial.
+fn for_body_host_is_nested_self_reconciled(
+    module: &ViewModule,
+    frags: &[FragInfo],
+    body: FragmentId,
+    under_for: &HashSet<u32>,
+) -> bool {
+    for_body_hosts(module, body).all(|host| {
+        owner_is_list_body(module, frags, host)
+            && for_body_host_is_self_reconciled(module, host, under_for)
+    })
 }
 
 /// The innermost content field of a ctx chain (M10): the use-site child
@@ -5527,6 +5654,66 @@ struct BodyUse {
     field: String,
 }
 
+/// One nested list family of a For body (ADR-0065): an inner For hanging
+/// DIRECTLY on the body, the component uses on the INNER body (the
+/// per-item² instance stores — `Vec<Vec<Option<Child>>>`, outer index ×
+/// inner index) and the per-use ref pulls the inner reconcile addresses
+/// (the ADR-0064 ref contract, squared).
+struct NestedFamily {
+    /// The inner For IR (the body the uses mount on).
+    inner_for: lig_ir::fragment::ForIr,
+    /// The inner body's component uses, in dynamic order.
+    uses: Vec<BodyUse>,
+    /// The inner body's branch-fill ref pulls (the per-use fields).
+    refs: Vec<ItemRefPull>,
+    /// The union of the uses' prop state reads (the children fns' params,
+    /// threaded through the inner reconcile — the pre-clone discipline).
+    reads: Vec<StrId>,
+}
+
+/// The nested list families of one For body, in dynamic order (ADR-0065):
+/// each For dynamic hanging DIRECTLY on the body whose INNER body carries
+/// component uses. Empty for every pre-existing shape — byte-stability
+/// (D-8) rides the empty case.
+fn nested_list_families(
+    module: &ViewModule,
+    for_ir: &lig_ir::fragment::ForIr,
+    field_map: &HashMap<(u32, u32), String>,
+    bfill_refs: &[BFillRef],
+) -> Vec<NestedFamily> {
+    let Some(body_frag) = module.fragments.get(for_ir.body.get() as usize) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for d in &body_frag.dynamics {
+        let DynamicKind::For(inner_for) = &d.kind else {
+            continue;
+        };
+        let uses = body_component_uses(module, inner_for, field_map);
+        if uses.is_empty() {
+            continue;
+        }
+        let refs = ItemRefPull::for_body(bfill_refs, inner_for.body);
+        let mut reads: Vec<StrId> = uses
+            .iter()
+            .flat_map(|u| {
+                u.ir.props
+                    .iter()
+                    .flat_map(|pb| expr_state_reads(module, pb.value))
+            })
+            .collect();
+        reads.sort();
+        reads.dedup();
+        out.push(NestedFamily {
+            inner_for: inner_for.clone(),
+            uses,
+            refs,
+            reads,
+        });
+    }
+    out
+}
+
 /// The component uses on a For body, in dynamic order — the per-item
 /// instance stores the list reconcile mirrors (M13).
 fn body_component_uses(
@@ -5562,13 +5749,17 @@ fn body_component_uses(
 /// of a fragment SUBTREE, sorted and deduped (M13): a branch unmount tears
 /// its whole fragment tree down — items included — so the mounting arm's
 /// dispose list drains these stores (the instances' roots hang inside the
-/// dying items' component holes).
+/// dying items' component holes). ADR-0065: each store carries its shape —
+/// the flat `Vec<Option<Child>>` (direct list-body uses) or the squared
+/// `Vec<Vec<Option<Child>>>` (nested list-body uses) — so the drain walks
+/// the matching dimension.
 fn subtree_list_body_use_fields(
     module: &ViewModule,
     frags: &[FragInfo],
     root: FragmentId,
     field_map: &HashMap<(u32, u32), String>,
-) -> Vec<String> {
+) -> Vec<(String, bool)> {
+    let under_for = for_subtree_ids(module);
     let mut out = Vec::new();
     let mut stack = vec![root];
     while let Some(f) = stack.pop() {
@@ -5576,12 +5767,14 @@ fn subtree_list_body_use_fields(
             continue;
         };
         if owner_is_list_body(module, frags, f) {
+            let nested = !for_body_host_is_self_reconciled(module, f, &under_for)
+                && for_body_host_is_nested_self_reconciled(module, frags, f, &under_for);
             for (di, d) in frag.dynamics.iter().enumerate() {
                 let DynamicKind::Component(_) = &d.kind else {
                     continue;
                 };
                 if let Some(field) = field_map.get(&(f.get(), di as u32)) {
-                    out.push(field.clone());
+                    out.push((field.clone(), nested));
                 }
             }
         }
@@ -5629,6 +5822,22 @@ fn expr_state_reads(module: &ViewModule, id: ExprId) -> Vec<StrId> {
     }
     let mut out = Vec::new();
     walk(module.exprs.get(id), &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The `State` names ONE list-body component use's prop bindings read
+/// (sorted, deduped) — the children fn's own parameter set (the call site
+/// passes exactly the fn's params; the body-wide variant is
+/// [`collect_body_reads`]).
+fn expr_state_reads_of_use(module: &ViewModule, use_: &BodyUse) -> Vec<StrId> {
+    let mut out: Vec<StrId> = use_
+        .ir
+        .props
+        .iter()
+        .flat_map(|pb| expr_state_reads(module, pb.value))
+        .collect();
     out.sort();
     out.dedup();
     out
@@ -5772,6 +5981,7 @@ fn emit_list_method(
     prefix: &str,
     uses: &[BodyUse],
     item_refs: &[ItemRefPull],
+    nested_families: &[NestedFamily],
 ) -> Result<Vec<proc_macro2::TokenStream>, CodegenError> {
     let src = gen_expr(module, for_ir.source)?;
     let item_ty_lit: syn::Type = syn::parse_str(&ty_name(item_ty)).expect("valid item type");
@@ -5786,6 +5996,70 @@ fn emit_list_method(
         &format!("reconcile_f{}", for_ir.body.get()),
         Span::call_site(),
     );
+    // ADR-0065: the nested families' OUTER-dimension mirrors — the squared
+    // stores (`Vec<Vec<Option<Child>>>`) and ref fields
+    // (`Vec<Vec<Option<NodeId>>>`) mirror the outer plan ops (insert sizes
+    // the inner vec, remove drains it with the item — tearing every inner
+    // instance down — move repositions it whole); the inner dimension rides
+    // the inner reconcile through the per-outer-item slices the replay
+    // passes the apply.
+    let mut nested_remove_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_move_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_insert_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_unkeyed_remove_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_unkeyed_move_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_unkeyed_insert_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_apply_args: Vec<proc_macro2::TokenStream> = Vec::new();
+    for fam in nested_families {
+        for u in &fam.uses {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            nested_remove_mirrors.push(quote! {
+                for inst in self.#field.remove(index).into_iter().flatten() {
+                    inst.frag.teardown(h);
+                }
+            });
+            nested_move_mirrors.push(quote! {
+                let inners = self.#field.remove(from);
+                self.#field.insert(to, inners);
+            });
+            nested_insert_mirrors.push(quote! {
+                self.#field.insert(index, ::alloc::vec::Vec::new());
+            });
+            nested_unkeyed_remove_mirrors.push(quote! {
+                for inst in self.#field.remove(i).into_iter().flatten() {
+                    inst.frag.teardown(h);
+                }
+            });
+            nested_unkeyed_move_mirrors.push(quote! {
+                let inners = self.#field.remove(from);
+                self.#field.insert(to, inners);
+            });
+            nested_unkeyed_insert_mirrors.push(quote! {
+                self.#field.insert(i, ::alloc::vec::Vec::new());
+            });
+            nested_apply_args.push(quote! { &mut self.#field[i] });
+        }
+        for r in &fam.refs {
+            let fname = &r.fname;
+            nested_remove_mirrors.push(quote! { self.#fname.remove(index); });
+            nested_move_mirrors.push(quote! {
+                let entries = self.#fname.remove(from);
+                self.#fname.insert(to, entries);
+            });
+            nested_insert_mirrors.push(quote! {
+                self.#fname.insert(index, ::alloc::vec::Vec::new());
+            });
+            nested_unkeyed_remove_mirrors.push(quote! { self.#fname.remove(i); });
+            nested_unkeyed_move_mirrors.push(quote! {
+                let entries = self.#fname.remove(from);
+                self.#fname.insert(to, entries);
+            });
+            nested_unkeyed_insert_mirrors.push(quote! {
+                self.#fname.insert(i, ::alloc::vec::Vec::new());
+            });
+            nested_apply_args.push(quote! { &mut self.#fname[i] });
+        }
+    }
     // Parent-state reads of the item binds, by value (borrow-split discipline:
     // the refresh loop holds `self.frag` mutably).
     let reads = collect_body_reads(module, for_ir.body);
@@ -6053,12 +6327,14 @@ fn emit_list_method(
                     match step {
                         ::lig_runtime::SeqOp::Remove { index } => {
                             #(#remove_mirrors)*
+                            #(#nested_remove_mirrors)*
                             #(#legs_remove)*
                             self.frag.list_remove(h, slot, index);
                         }
                         ::lig_runtime::SeqOp::Move { from, to } => {
                             self.frag.list_move(h, slot, from, to);
                             #(#move_mirrors)*
+                            #(#nested_move_mirrors)*
                             #(#legs_move)*
                         }
                         ::lig_runtime::SeqOp::Insert { key, index } => {
@@ -6072,6 +6348,7 @@ fn emit_list_method(
                                 #body_branches,
                             );
                             #(#insert_mirrors)*
+                            #(#nested_insert_mirrors)*
                             #(#legs_insert)*
                             #keyed_event_attaches
                         }
@@ -6080,7 +6357,7 @@ fn emit_list_method(
                 #(#read_declares)*
                 for (i, it) in items.iter().enumerate() {
                     if let Some(f) = self.frag.list_item_mut(slot, i) {
-                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)*);
+                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)* #(#nested_apply_args,)*);
                     }
                     #(#replay_arms)*
                     #(#ref_repull_arms)*
@@ -6096,18 +6373,20 @@ fn emit_list_method(
                 for i in common..items.len() {
                     self.frag.list_insert(h, slot, i, i as u64, #body_tpl, #body_holes, #body_branches);
                     #(#unkeyed_insert_mirrors)*
+                    #(#nested_unkeyed_insert_mirrors)*
                     #(#legs_unkeyed_insert)*
                     #unkeyed_event_attaches
                 }
                 for i in (common..old).rev() {
                     #(#legs_unkeyed_remove)*
                     #(#unkeyed_remove_mirrors)*
+                    #(#nested_unkeyed_remove_mirrors)*
                     self.frag.list_remove(h, slot, i);
                 }
                 #(#read_declares)*
                 for (i, it) in items.iter().enumerate() {
                     if let Some(f) = self.frag.list_item_mut(slot, i) {
-                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)*);
+                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)* #(#nested_apply_args,)*);
                     }
                     #(#replay_arms)*
                     #(#ref_repull_arms)*
@@ -6139,6 +6418,7 @@ fn emit_list_method_composed(
     prefix: &str,
     uses: &[BodyUse],
     item_refs: &[ItemRefPull],
+    nested_families: &[NestedFamily],
 ) -> Result<Vec<proc_macro2::TokenStream>, CodegenError> {
     let item_ty_lit: syn::Type = syn::parse_str(&ty_name(item_ty)).expect("valid item type");
     let body_tpl = tpl_ident(prefix, body_info.template_id);
@@ -6152,6 +6432,87 @@ fn emit_list_method_composed(
         &format!("reconcile_f{}", for_ir.body.get()),
         Span::call_site(),
     );
+    // ADR-0065: the nested families' OUTER-dimension params and mirrors —
+    // the squared stores and ref fields ride the call as `&mut Vec<Vec<...>>`
+    // params (the associated fn takes no `self`), the outer plan ops mirror
+    // onto them, and the replay passes the per-outer-item slices to the
+    // apply (which threads them into the inner reconcile).
+    let mut nested_store_params: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_ref_params: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_remove_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_move_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_insert_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_unkeyed_remove_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_unkeyed_move_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_unkeyed_insert_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_apply_args: Vec<proc_macro2::TokenStream> = Vec::new();
+    for fam in nested_families {
+        for u in &fam.uses {
+            let field = syn::Ident::new(&u.field, Span::call_site());
+            let Some(decl) = module.components.get(u.ir.component.get() as usize) else {
+                return Err(CodegenError::Unsupported("missing component declaration"));
+            };
+            let child_name = sanitize(module.strings.get(decl.name));
+            let child_ty = syn::Ident::new(&child_name, Span::call_site());
+            nested_store_params.push(quote! {
+                #field: &mut ::alloc::vec::Vec<
+                    ::alloc::vec::Vec<::core::option::Option<#child_ty>>,
+                >
+            });
+            nested_remove_mirrors.push(quote! {
+                for inst in #field.remove(index).into_iter().flatten() {
+                    inst.frag.teardown(h);
+                }
+            });
+            nested_move_mirrors.push(quote! {
+                let inners = #field.remove(from);
+                #field.insert(to, inners);
+            });
+            nested_insert_mirrors.push(quote! {
+                #field.insert(index, ::alloc::vec::Vec::new());
+            });
+            nested_unkeyed_remove_mirrors.push(quote! {
+                for inst in #field.remove(i).into_iter().flatten() {
+                    inst.frag.teardown(h);
+                }
+            });
+            nested_unkeyed_move_mirrors.push(quote! {
+                let inners = #field.remove(from);
+                #field.insert(to, inners);
+            });
+            nested_unkeyed_insert_mirrors.push(quote! {
+                #field.insert(i, ::alloc::vec::Vec::new());
+            });
+            nested_apply_args.push(quote! { &mut #field[i] });
+        }
+        for r in &fam.refs {
+            let fname = &r.fname;
+            nested_ref_params.push(quote! {
+                #fname: &mut ::alloc::vec::Vec<
+                    ::alloc::vec::Vec<
+                        ::core::option::Option<::lig_runtime::NodeId>,
+                    >,
+                >
+            });
+            nested_remove_mirrors.push(quote! { #fname.remove(index); });
+            nested_move_mirrors.push(quote! {
+                let entries = #fname.remove(from);
+                #fname.insert(to, entries);
+            });
+            nested_insert_mirrors.push(quote! {
+                #fname.insert(index, ::alloc::vec::Vec::new());
+            });
+            nested_unkeyed_remove_mirrors.push(quote! { #fname.remove(i); });
+            nested_unkeyed_move_mirrors.push(quote! {
+                let entries = #fname.remove(from);
+                #fname.insert(to, entries);
+            });
+            nested_unkeyed_insert_mirrors.push(quote! {
+                #fname.insert(i, ::alloc::vec::Vec::new());
+            });
+            nested_apply_args.push(quote! { &mut #fname[i] });
+        }
+    }
     let reads = collect_body_reads(module, for_ir.body);
     let read_params: Vec<proc_macro2::TokenStream> = reads
         .iter()
@@ -6438,6 +6799,8 @@ fn emit_list_method_composed(
                 #(#inst_params,)*
                 #(#ref_params,)*
                 #(#legs_params,)*
+                #(#nested_store_params,)*
+                #(#nested_ref_params,)*
             ) {
                 let old_len = recv.list_len(slot);
                 let mut old_keys: ::alloc::vec::Vec<u64> = ::alloc::vec::Vec::with_capacity(old_len);
@@ -6453,12 +6816,14 @@ fn emit_list_method_composed(
                     match step {
                         ::lig_runtime::SeqOp::Remove { index } => {
                             #(#remove_mirrors)*
+                            #(#nested_remove_mirrors)*
                             #(#legs_remove)*
                             recv.list_remove(h, slot, index);
                         }
                         ::lig_runtime::SeqOp::Move { from, to } => {
                             recv.list_move(h, slot, from, to);
                             #(#move_mirrors)*
+                            #(#nested_move_mirrors)*
                             #(#legs_move)*
                         }
                         ::lig_runtime::SeqOp::Insert { key, index } => {
@@ -6472,6 +6837,7 @@ fn emit_list_method_composed(
                                 #body_branches,
                             );
                             #(#insert_mirrors)*
+                            #(#nested_insert_mirrors)*
                             #(#legs_insert)*
                             #keyed_event_attaches
                         }
@@ -6479,7 +6845,7 @@ fn emit_list_method_composed(
                 }
                 for (i, it) in items.iter().enumerate() {
                     if let Some(f) = recv.list_item_mut(slot, i) {
-                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)*);
+                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)* #(#nested_apply_args,)*);
                     }
                     #(#replay_arms)*
                     #(#ref_repull_arms)*
@@ -6497,23 +6863,27 @@ fn emit_list_method_composed(
                 #(#inst_params,)*
                 #(#ref_params,)*
                 #(#legs_params,)*
+                #(#nested_store_params,)*
+                #(#nested_ref_params,)*
             ) {
                 let old = recv.list_len(slot);
                 let common = old.min(items.len());
                 for i in common..items.len() {
                     recv.list_insert(h, slot, i, i as u64, #body_tpl, #body_holes, #body_branches);
                     #(#unkeyed_insert_mirrors)*
+                    #(#nested_unkeyed_insert_mirrors)*
                     #(#legs_unkeyed_insert)*
                     #unkeyed_event_attaches
                 }
                 for i in (common..old).rev() {
                     #(#legs_unkeyed_remove)*
                     #(#unkeyed_remove_mirrors)*
+                    #(#nested_unkeyed_remove_mirrors)*
                     recv.list_remove(h, slot, i);
                 }
                 for (i, it) in items.iter().enumerate() {
                     if let Some(f) = recv.list_item_mut(slot, i) {
-                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)*);
+                        #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)* #(#nested_apply_args,)*);
                     }
                     #(#replay_arms)*
                     #(#ref_repull_arms)*
@@ -6695,6 +7065,15 @@ fn collect_body_reads(module: &ViewModule, body: FragmentId) -> Vec<StrId> {
                 walk(module.exprs.get(pb.value), &mut out);
             }
         }
+        // ADR-0065: a NESTED list body's component uses ride the inner
+        // replay — their prop reads thread through the inner reconcile (the
+        // free fn takes them as params) and join the same pre-clone
+        // channels here. Admitted inner-body binds are item-bound (the M14
+        // state→per-item fan-out boundary), so the recursion collects only
+        // the nested uses' prop reads.
+        if let DynamicKind::For(inner) = &d.kind {
+            out.extend(collect_body_reads(module, inner.body));
+        }
     }
     out.sort();
     out.dedup();
@@ -6716,6 +7095,7 @@ fn emit_item_method(
     prefix: &str,
     for_ir: &lig_ir::fragment::ForIr,
     item_ty: &Ty,
+    nested_families: &[NestedFamily],
 ) -> Result<(Vec<proc_macro2::TokenStream>, Vec<proc_macro2::TokenStream>), CodegenError> {
     let body_frag = &module.fragments[for_ir.body.get() as usize];
     let item_ty_lit: syn::Type = syn::parse_str(&ty_name(item_ty)).expect("valid item type");
@@ -6742,6 +7122,14 @@ fn emit_item_method(
     // M28: the nested-list arms' free fns (the inner reconcile/apply/key
     // trio, module-level like the body's own apply fn).
     let mut nested_free_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    // ADR-0065: the nested families' extra apply params — one
+    // `&mut Vec<Option<Child>>` per nested use site and one
+    // `&mut Vec<Option<NodeId>>` per nested ref field, deduped by param
+    // name across families (two inner lists may bind the same state read,
+    // never the same store field). The outer reconcile's replay call sites
+    // pass the per-outer-item slices; the commit threads them by name.
+    let mut family_params: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut seen_family_params: HashSet<String> = HashSet::new();
     for (di, d) in body_frag.dynamics.iter().enumerate() {
         match &d.kind {
             DynamicKind::Text => {
@@ -6868,7 +7256,21 @@ fn emit_item_method(
                 // index, no parallel store. The inner body's own scalar
                 // binds and events admit; dispatch rides index-PAIR-addressed
                 // fire fns.
-                let (nested_fns, nested_fire) = emit_item_nested_list_arm(
+                // ADR-0065: the family for THIS inner For — the per-item²
+                // uses and ref pulls. A nested list without component uses
+                // carries an empty family (every pre-ADR-0065 shape — the
+                // empty case renders nothing, D-8 byte-stable).
+                let empty_family = NestedFamily {
+                    inner_for: inner_for.clone(),
+                    uses: Vec::new(),
+                    refs: Vec::new(),
+                    reads: Vec::new(),
+                };
+                let family = nested_families
+                    .iter()
+                    .find(|fam| fam.inner_for.body == inner_for.body)
+                    .unwrap_or(&empty_family);
+                let (nested_fns, nested_fire, nested_apply_params) = emit_item_nested_list_arm(
                     module,
                     frags,
                     prefix,
@@ -6876,10 +7278,19 @@ fn emit_item_method(
                     item_ty,
                     inner_for,
                     di,
+                    family,
                     &mut commits,
                 )?;
                 nested_free_fns.extend(nested_fns);
                 leg_fire_fns.extend(nested_fire);
+                // Dedup by param name across families (two inner lists may
+                // bind the same state read; store and ref fields are unique
+                // per use site).
+                for (name, ts) in nested_apply_params {
+                    if seen_family_params.insert(name) {
+                        family_params.push(ts);
+                    }
+                }
             }
             DynamicKind::Html
             | DynamicKind::Ref
@@ -6957,7 +7368,7 @@ fn emit_item_method(
     Ok((
         core::iter::once(quote! {
             fn #method(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
-                       item: #item_ty_lit, index: i64, #(#read_params,)* #(#legs_params,)*) {
+                       item: #item_ty_lit, index: i64, #(#read_params,)* #(#legs_params,)* #(#family_params,)*) {
                 #(#commits)*
             }
         })
@@ -7594,8 +8005,16 @@ fn emit_item_nested_list_arm(
     outer_item_ty: &Ty,
     inner_for: &lig_ir::fragment::ForIr,
     di: usize,
+    family: &NestedFamily,
     commits: &mut Vec<proc_macro2::TokenStream>,
-) -> Result<(Vec<proc_macro2::TokenStream>, Vec<proc_macro2::TokenStream>), CodegenError> {
+) -> Result<
+    (
+        Vec<proc_macro2::TokenStream>,
+        Vec<proc_macro2::TokenStream>,
+        Vec<(String, proc_macro2::TokenStream)>,
+    ),
+    CodegenError,
+> {
     if expr_reads_state(module.exprs.get(inner_for.source)) {
         return Err(CodegenError::Unsupported(
             "state-reading nested-list sources need the state-to-per-item fan-out \
@@ -7645,8 +8064,13 @@ fn emit_item_nested_list_arm(
     // M30: the inner body's own nested list bodies (the cube arms) hang as
     // its children; any OTHER fragment below the inner body (plain element
     // children, branch legs) keeps the structural denial — per-item
-    // composition beyond the inner body's own surface and its own nested
-    // lists is the foundation follow-up.
+    // composition beyond the inner body's own surface, its own nested
+    // lists, and (ADR-0065) its own component uses is the foundation
+    // follow-up. ADR-0065: the use sites' branch-fill content roots (the
+    // fill fragments the M29 props callbacks mount INTO the child) join the
+    // cube bodies as allowed children — the fill subtree rides the
+    // instance's own fragment tree, exactly the direct item-body shape's
+    // mounting.
     let cube_bodies: Vec<FragmentId> = inner_body
         .dynamics
         .iter()
@@ -7655,18 +8079,39 @@ fn emit_item_nested_list_arm(
             _ => None,
         })
         .collect();
-    if inner_body.children.iter().any(|c| !cube_bodies.contains(c)) {
+    let fill_roots: Vec<u32> = inner_body
+        .dynamics
+        .iter()
+        .filter_map(|d| match &d.kind {
+            DynamicKind::Component(c) => Some(
+                c.slots
+                    .iter()
+                    .filter_map(|s| s.fallback.map(lig_ir::FragmentId::get))
+                    .collect::<Vec<u32>>(),
+            ),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if inner_body
+        .children
+        .iter()
+        .any(|c| !cube_bodies.contains(c) && !fill_roots.contains(&c.get()))
+    {
         return Err(CodegenError::Unsupported(
             "structural content inside nested list bodies is not admitted — per-item \
-             composition beyond the inner body's own surface and its own nested lists \
-             is the foundation follow-up",
+             composition beyond the inner body's own surface, its own nested lists, and \
+             its own component uses (ADR-0065) is the foundation follow-up",
         ));
     }
     // Validate + compile the inner body's OWN surface: scalar binds and
     // events admit; since M30 the body's OWN nested list admits (the cube
     // arm — the L3 list mounts per inner item inside the inner replay);
-    // anything structural keeps the fail-closed discipline — the nested
-    // surface is exactly the inner replay's reach.
+    // since ADR-0065 the body's OWN component uses admit (the nested
+    // item-slot receiver — the squared store and the per-use ref fields
+    // ride the inner reconcile through the family's params); anything else
+    // structural keeps the fail-closed discipline — the nested surface is
+    // exactly the inner replay's reach.
     let mut binds: Vec<proc_macro2::TokenStream> = Vec::new();
     // M30: the cube reconcile's commit rides the INNER apply — the replay
     // loop's fan-out re-runs it per inner item per pass (the M28 commit
@@ -7692,7 +8137,12 @@ fn emit_item_nested_list_arm(
                     binds.push(ts);
                 }
             }
-            DynamicKind::Event { .. } => {}
+            // Events ride the attach/fire machinery (collected below);
+            // ADR-0065: the per-item² component replay lives in the inner
+            // reconcile (the family's store params and the plan-op
+            // mirroring are reconcile state) — the item-bind replay emits
+            // nothing here, the M13 discipline one level deeper.
+            DynamicKind::Event { .. } | DynamicKind::Component(_) => {}
             DynamicKind::For(cube_for) => {
                 let (fns, fires) = emit_item_cube_list_arm(
                     module,
@@ -7710,7 +8160,6 @@ fn emit_item_nested_list_arm(
                 cube_fire_fns.extend(fires);
             }
             DynamicKind::If(_)
-            | DynamicKind::Component(_)
             | DynamicKind::Slot { .. }
             | DynamicKind::Html
             | DynamicKind::Ref
@@ -7718,8 +8167,9 @@ fn emit_item_nested_list_arm(
             | DynamicKind::PropPass { .. } => {
                 return Err(CodegenError::Unsupported(
                     "structural dynamics inside nested list bodies are not admitted — \
-                     per-item composition beyond the inner body's own surface and its \
-                     own nested list keeps the fail-closed discipline",
+                     per-item composition beyond the inner body's own surface, its own \
+                     nested lists, and its own component uses (ADR-0065) keeps the \
+                     fail-closed discipline",
                 ));
             }
         }
@@ -7752,6 +8202,166 @@ fn emit_item_nested_list_arm(
     // literal slot to the same name.
     let keyed_event_attaches = item_event_attaches(module, inner_for, &quote!(f), &quote!(index));
     let unkeyed_event_attaches = item_event_attaches(module, inner_for, &quote!(f), &quote!(i));
+    // ADR-0065 (the nested item-slot receiver): the family's per-item²
+    // machinery. The inner reconcile takes the per-outer-item slices as
+    // params — one `&mut Vec<Option<Child>>` per use site (the M13 store,
+    // sliced per outer item) and one `&mut Vec<Option<NodeId>>` per ref
+    // field (the ADR-0064 ref contract, sliced per outer item) — and
+    // mirrors the keyed plan ops onto them exactly like the M13/M50
+    // receivers: build + attach + store on insert (the ref pull reads
+    // through the fresh instance's fill container), teardown + drop on
+    // remove, reposition on move; the replay's re-pull after each children
+    // flush is the delivery moment.
+    let mut nested_store_params: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_ref_params: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_read_params: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut nested_store_idents: Vec<syn::Ident> = Vec::new();
+    let mut nested_ref_idents: Vec<syn::Ident> = Vec::new();
+    let mut nested_read_idents: Vec<syn::Ident> = Vec::new();
+    let mut keyed_insert_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut keyed_remove_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut keyed_move_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut unkeyed_insert_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut unkeyed_remove_mirrors: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut replay_arms: Vec<proc_macro2::TokenStream> = Vec::new();
+    let mut ref_repull_arms: Vec<proc_macro2::TokenStream> = Vec::new();
+    for u in &family.uses {
+        let field = syn::Ident::new(&u.field, Span::call_site());
+        let Some(decl) = module.components.get(u.ir.component.get() as usize) else {
+            return Err(CodegenError::Unsupported("missing component declaration"));
+        };
+        let child_name = sanitize(module.strings.get(decl.name));
+        let child_ty = syn::Ident::new(&child_name, Span::call_site());
+        nested_store_params.push(quote! {
+            #field: &mut ::alloc::vec::Vec<::core::option::Option<#child_ty>>
+        });
+        nested_store_idents.push(field.clone());
+        // Keyed insert arm: the fresh inner item's instance builds AFTER the
+        // item mounts (the hole exists only then), attaches into the use's
+        // hole, and stores (the M13 insert mirror, sliced per outer item).
+        let props_ty = syn::Ident::new(&format!("{child_name}Props"), Span::call_site());
+        // M29: the props argument carries this use's branch-mount fill
+        // callbacks (per-item instances wire the same as direct uses).
+        let props_arg = child_props_arg(
+            module,
+            prefix,
+            u.ir.component.get() as usize,
+            &u.ir,
+            &props_ty,
+        );
+        let use_di = u.di;
+        keyed_insert_mirrors.push(quote! {
+            let inst = #child_ty::build(h, #props_arg);
+            if let ::core::option::Option::Some(fi) = f.list_item(slot, index) {
+                let n = fi.hole(#use_di);
+                h.insert(n, inst.frag.roots()[0], 0);
+            }
+            #field.insert(index, ::core::option::Option::Some(inst));
+        });
+        unkeyed_insert_mirrors.push(quote! {
+            let inst = #child_ty::build(h, #props_arg);
+            if let ::core::option::Option::Some(fi) = f.list_item(slot, i) {
+                let n = fi.hole(#use_di);
+                h.insert(n, inst.frag.roots()[0], 0);
+            }
+            #field.insert(i, ::core::option::Option::Some(inst));
+        });
+        // Keyed/unkeyed remove arms: teardown BEFORE the item unmounts (the
+        // instance's roots hang in the item's component holes).
+        keyed_remove_mirrors.push(quote! {
+            if let ::core::option::Option::Some(inst) = #field.remove(index) {
+                inst.frag.teardown(h);
+            }
+        });
+        unkeyed_remove_mirrors.push(quote! {
+            if let ::core::option::Option::Some(inst) = #field.remove(i) {
+                inst.frag.teardown(h);
+            }
+        });
+        // Keyed move arm: reposition the same instance (no rebuild —
+        // per-item identity survives reorders, the LIS-stable plan; the
+        // unkeyed plan has no move ops).
+        keyed_move_mirrors.push(quote! {
+            let inst = #field.remove(from);
+            #field.insert(to, inst);
+        });
+        // The replay arm: after the bind replay, the use's children fn sets
+        // the instance's props for THIS inner item and flushes the child
+        // (the M13 replay discipline, one level deeper). The children fn is
+        // a module-level free fn (the inner reconcile takes no `self`), and
+        // the read args are THIS use's own prop reads (the fn's params).
+        if !u.ir.props.is_empty() {
+            let children = syn::Ident::new(
+                &format!("children_f{}", inner_for.body.get()),
+                Span::call_site(),
+            );
+            let children = syn::Ident::new(&format!("{children}_d{}", u.di), Span::call_site());
+            let use_reads = expr_state_reads_of_use(module, u);
+            let use_read_args: Vec<proc_macro2::TokenStream> = use_reads
+                .iter()
+                .map(|r| {
+                    let pname = syn::Ident::new(
+                        &format!("s_{}", sanitize(module.strings.get(*r))),
+                        Span::call_site(),
+                    );
+                    quote! { #pname.clone() }
+                })
+                .collect();
+            replay_arms.push(quote! {
+                if let ::core::option::Option::Some(c) = #field[i].as_mut() {
+                    #children(c, h, it.clone(), i as i64, #(#use_read_args,)*);
+                }
+            });
+        }
+    }
+    for r in &family.refs {
+        let fname = &r.fname;
+        nested_ref_params.push(quote! {
+            #fname: &mut ::alloc::vec::Vec<
+                ::core::option::Option<::lig_runtime::NodeId>,
+            >
+        });
+        nested_ref_idents.push(fname.clone());
+        // The store expression the ref pull guards on: the use's own store
+        // param (the fresh instance lives in the per-outer-item slice).
+        let store = syn::Ident::new(&r.field, Span::call_site());
+        keyed_insert_mirrors.push(r.insert_mirror(
+            &quote!(#store),
+            &quote!(#fname),
+            &quote!(index),
+        ));
+        unkeyed_insert_mirrors.push(r.insert_mirror(&quote!(#store), &quote!(#fname), &quote!(i)));
+        keyed_remove_mirrors.push(ItemRefPull::remove_mirror(&quote!(#fname), &quote!(index)));
+        unkeyed_remove_mirrors.push(ItemRefPull::remove_mirror(&quote!(#fname), &quote!(i)));
+        keyed_move_mirrors.push(ItemRefPull::move_mirror(
+            &quote!(#fname),
+            &quote!(from),
+            &quote!(to),
+        ));
+        // The replay's re-pull arm: the delivery moment per inner item.
+        ref_repull_arms.push(r.repull_arm(&quote!(#store), &quote!(#fname), &quote!(i)));
+    }
+    for r in &family.reads {
+        let pname = syn::Ident::new(
+            &format!("s_{}", sanitize(module.strings.get(*r))),
+            Span::call_site(),
+        );
+        let ty: syn::Type = syn::parse_str(&ty_name(
+            &module.state_by_name(*r).map_or(Ty::Int, |d| d.ty.clone()),
+        ))
+        .expect("valid state type");
+        nested_read_params.push(quote! { #pname: #ty });
+        nested_read_idents.push(pname);
+    }
+    // The family's children fns: module-level free fns (the inner reconcile
+    // takes no `self`), one per props-carrying use — the M13 children
+    // discipline one level deeper.
+    let mut nested_children_fns: Vec<proc_macro2::TokenStream> = Vec::new();
+    for u in &family.uses {
+        if let Some(ts) = emit_item_children_fn(module, inner_for, &inner_item_ty, u)? {
+            nested_children_fns.push(ts);
+        }
+    }
     // The inner free fns: reconcile + apply (+ key when keyed). The reconcile
     // addresses the ITEM fragment's list table (`f` — the replay's per-item
     // fragment), the replay loop re-applies the inner binds per pass. The
@@ -7796,7 +8406,8 @@ fn emit_item_nested_list_arm(
     if inner_for.key.is_some() {
         free_fns.push(quote! {
             fn #reconcile_inner(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
-                                outer_item: #outer_ty_lit, outer_index: i64) {
+                                outer_item: #outer_ty_lit, outer_index: i64,
+                                #(#nested_store_params,)* #(#nested_ref_params,)* #(#nested_read_params,)*) {
                 let slot: usize = #slot;
                 let items: ::alloc::vec::Vec<#inner_ty_lit> =
                     ::core::clone::Clone::clone(&(#inner_src));
@@ -7814,10 +8425,12 @@ fn emit_item_nested_list_arm(
                 for step in ::lig_runtime::plan_keyed(&old_keys, &new_keys) {
                     match step {
                         ::lig_runtime::SeqOp::Remove { index } => {
+                            #(#keyed_remove_mirrors)*
                             f.list_remove(h, slot, index);
                         }
                         ::lig_runtime::SeqOp::Move { from, to } => {
                             f.list_move(h, slot, from, to);
+                            #(#keyed_move_mirrors)*
                         }
                         ::lig_runtime::SeqOp::Insert { key, index } => {
                             f.list_insert(
@@ -7829,6 +8442,7 @@ fn emit_item_nested_list_arm(
                                 #inner_holes,
                                 #inner_branches,
                             );
+                            #(#keyed_insert_mirrors)*
                             #keyed_event_attaches
                         }
                     }
@@ -7837,13 +8451,16 @@ fn emit_item_nested_list_arm(
                     if let Some(g) = f.list_item_mut(slot, i) {
                         #apply_inner(g, h, outer_item.clone(), outer_index, it.clone(), i as i64);
                     }
+                    #(#replay_arms)*
+                    #(#ref_repull_arms)*
                 }
             }
         });
     } else {
         free_fns.push(quote! {
             fn #reconcile_inner(f: &mut ::lig_runtime::Fragment, h: &mut dyn Host,
-                                outer_item: #outer_ty_lit, outer_index: i64) {
+                                outer_item: #outer_ty_lit, outer_index: i64,
+                                #(#nested_store_params,)* #(#nested_ref_params,)* #(#nested_read_params,)*) {
                 let slot: usize = #slot;
                 let items: ::alloc::vec::Vec<#inner_ty_lit> =
                     ::core::clone::Clone::clone(&(#inner_src));
@@ -7859,24 +8476,30 @@ fn emit_item_nested_list_arm(
                         #inner_holes,
                         #inner_branches,
                     );
+                    #(#unkeyed_insert_mirrors)*
                     #unkeyed_event_attaches
                 }
                 for i in (common..old).rev() {
+                    #(#unkeyed_remove_mirrors)*
                     f.list_remove(h, slot, i);
                 }
                 for (i, it) in items.iter().enumerate() {
                     if let Some(g) = f.list_item_mut(slot, i) {
                         #apply_inner(g, h, outer_item.clone(), outer_index, it.clone(), i as i64);
                     }
+                    #(#replay_arms)*
+                    #(#ref_repull_arms)*
                 }
             }
         });
     }
     // The replay commit: the inner reconcile rides the OUTER apply — the
     // replay loop's fan-out re-runs it per outer item per pass (the flip
-    // arm's discipline, one list deeper).
+    // arm's discipline, one list deeper). ADR-0065: the commit threads the
+    // outer apply's per-outer-item slices (the family's stores, ref fields
+    // and prop reads — the apply's own params) into the inner reconcile.
     commits.push(quote! {
-        #reconcile_inner(f, h, item.clone(), index);
+        #reconcile_inner(f, h, item.clone(), index, #(#nested_store_idents,)* #(#nested_ref_idents,)* #(#nested_read_idents,)*);
     });
     // The inner fire fns: one per event dynamic of the inner body. Each
     // captures the payload, re-evaluates BOTH sources — the outer source
@@ -7932,7 +8555,22 @@ fn emit_item_nested_list_arm(
         });
     }
     fire_fns.extend(cube_fire_fns);
-    Ok((free_fns, fire_fns))
+    // ADR-0065: the outer apply's extra params — one `&mut Vec<Option<Child>>`
+    // per use site and one `&mut Vec<Option<NodeId>>` per ref field (the
+    // per-outer-item slices the outer reconcile's replay passes in; the
+    // family's prop reads ride the apply's own read params, the
+    // collect_body_reads recursion). The inner reconcile call (the commit)
+    // threads them through by name. Returned as (param name, signature)
+    // pairs so the apply emitter can dedup across families.
+    let mut apply_params: Vec<(String, proc_macro2::TokenStream)> = Vec::new();
+    for (name, ts) in nested_store_idents.into_iter().zip(nested_store_params) {
+        apply_params.push((name.to_string(), ts));
+    }
+    for (name, ts) in nested_ref_idents.into_iter().zip(nested_ref_params) {
+        apply_params.push((name.to_string(), ts));
+    }
+    free_fns.extend(nested_children_fns);
+    Ok((free_fns, fire_fns, apply_params))
 }
 
 /// The per-item cube-list arm (M30, the doubly-nested zone of the E118
