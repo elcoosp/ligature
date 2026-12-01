@@ -2047,10 +2047,17 @@ export function Inner() {
 }
 
 #[test]
-fn list_body_components_in_branches_stay_fail_closed() {
-    // M13 boundary: a component use inside a BRANCH hanging on a list body
-    // keeps the per-mount backstop (per-item identity covers the DIRECT
-    // item-body use; branch-in-item composition remains the follow-up).
+fn list_body_components_in_branches_admit_per_item_per_mount() {
+    // M13 boundary, redrawn by M52: a component use inside a BRANCH hanging
+    // on a list body USED to keep the per-mount backstop (per-item identity
+    // covered the DIRECT item-body use; branch-in-item composition was the
+    // follow-up the M13 contract named). M52 is that follow-up: the use
+    // admits and compiles — the per-item × per-mount instance store rides
+    // the item replay's branch arm (see
+    // `item_branch_use_mounts_per_item_per_mount`). What keeps the sticky
+    // denial: slot outlets inside item branches (their per-item composition
+    // is the follow-up of its own) — asserted in the frontend test
+    // `own_tree_item_branches_still_deny_outlets`.
     let src = r#"import { For } from "solid-js";
 export function App() {
   const [rows, setRows] = createSignal(["alpha"]);
@@ -2071,11 +2078,53 @@ export function Badge({ count }) {
   return <b>{count}</b>;
 }
 "#;
-    let err = lig_parse_solid::lower_module(src, "branch_in_list.tsx")
-        .expect_err("the frontend denies branch-context components inside list bodies");
+    let module = lig_parse_solid::lower_module(src, "branch_in_list.tsx")
+        .expect("the M52 lift admits branch-context components inside list bodies");
+    let text = lig_codegen::generate_module(&module)
+        .expect("the branch-in-item use compiles end to end")
+        .text;
     assert!(
-        err.iter().any(|d| d.code == "LIG-E001"),
-        "the sticky in-for contract fires: {err:?}"
+        text.contains("pub badge: ::alloc::vec::Vec<::core::option::Option<Badge>>"),
+        "the leg use owns its per-item × per-mount store: {text}"
+    );
+}
+
+#[test]
+fn deeper_item_branch_subtrees_stay_fail_closed() {
+    // The M52 boundary (one mechanism per milestone): a component use on a
+    // leg of an If INSIDE an item-branch leg — the leg-of-leg shape — keeps
+    // the structural denial (the inner If stays beyond the M27 arm's
+    // reach), and a state-reading prop on a leg use keeps the M14
+    // state-to-per-item fan-out boundary.
+    let src = r#"import { For, Show } from "solid-js";
+export function App() {
+  const [rows, setRows] = createSignal(["alpha"]);
+  return (
+    <main>
+      <For each={rows()}>
+        {(t) => (
+          <Show when={true}>
+            <Show when={true}>
+              <Badge count={t} />
+            </Show>
+          </Show>
+        )}
+      </For>
+    </main>
+  );
+}
+
+export function Badge({ count }) {
+  return <b>{count}</b>;
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "leg_of_leg.tsx").expect("lower");
+    let err = lig_codegen::generate_module(&module)
+        .expect_err("a use on a leg-of-leg keeps the structural denial");
+    assert!(
+        err.to_string()
+            .contains("structural content inside item-branch legs"),
+        "the precise reason (the inner Show's legs are children beyond the leg's          static-fill surface): {err}"
     );
 }
 
@@ -3935,4 +3984,266 @@ export function Tredec() {
             && text.contains("dodec_index: usize,"),
         "the L13 fire fn stays index-tredec-addressed: {text}"
     );
+}
+
+#[test]
+fn item_branch_use_mounts_per_item_per_mount() {
+    // The branch-in-item component lift (docs/m51/REPORT.md, "Remaining
+    // gaps / risks", first bullet): "The branch-in-item leg's receiver
+    // keeps the precise denial — the frontends deny its component uses
+    // outright, so the receiver is unreachable until a frontend lift of
+    // its own (one mechanism per milestone)." M52 is that frontend lift of
+    // its own: a component use inside a list-item branch ADMITS — the use
+    // mounts per item × per mount through the item replay's branch arm
+    // (the M27 arm grows the build: `build` + attach + store at the flip,
+    // take + teardown at the unmount), the leg's per-item props re-apply
+    // per replay pass through the M13 children-fn discipline, and the
+    // per-item × per-mount instance store mirrors the keyed plan ops
+    // WITHOUT building (the flip builds, the plan mirrors). The fill-ref
+    // receiver keeps its precise denial (the next mechanism).
+    let src = r#"import { For, Show } from "solid-js";
+export function App() {
+  const [items, setItems] = createSignal(["alpha", "beta"]);
+  return (
+    <ul>
+      <For each={items()} key={(n) => n}>
+        {(n) => (
+          <Show when={n.length > 1}>
+            <Panel label={n} />
+          </Show>
+        )}
+      </For>
+    </ul>
+  );
+}
+
+export function Panel({ label }) {
+  return <b class="tag">{label}</b>;
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "item-branch-use.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect(
+            "codegen: a component use inside a list-item branch compiles — the frontend \
+                 lift of its own (M52) makes the branch-in-item component surface reachable",
+        )
+        .text;
+    // The per-item × per-mount instance store (the M13 element shape, the
+    // M10 Option identity, keyed per item by the reconcile's mirrors).
+    assert!(
+        text.contains("pub panel: ::alloc::vec::Vec<::core::option::Option<Panel>>"),
+        "the leg use owns a per-item × per-mount instance store: {text}"
+    );
+    let apply = text
+        .split("fn apply_item_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the per-item apply fn is emitted")
+        .to_string();
+    // The flip builds per item × per mount: the flip arm calls the per-use
+    // build helper inside the mounting arm (the M10 spelling, decomposed
+    // one fn per moment to keep the §9.3 cyclomatic budget of the apply
+    // untouched — the M51 module-level trio's discipline).
+    assert!(
+        text.contains("fn branch_use_build_f")
+            && text.contains("fn branch_use_dispose_f")
+            && text.contains("fn branch_use_replay_f"),
+        "the flip helpers exist (build / dispose / replay, one per use site): {text}"
+    );
+    assert!(
+        text.contains("Panel::build(h, PanelProps::default())"),
+        "the flip build creates the child instance per item × per mount: {text}"
+    );
+    assert!(
+        text.contains("h.insert(n, inst.frag.roots()[0], 0)"),
+        "the fresh instance attaches at the leg's use hole: {text}"
+    );
+    assert!(
+        text.contains("*s = ::core::option::Option::Some(inst)"),
+        "the instance stores at the item slot: {text}"
+    );
+    assert!(
+        apply.contains("branch_use_build_f")
+            && apply.contains("branch_use_dispose_f")
+            && apply.contains("branch_use_replay_f"),
+        "the flip arm drives the helpers per item (build at the mount, dispose at the          transition, replay per pass): {apply}"
+    );
+    // The unmount disposes with the branch (the M10 total-teardown
+    // discipline, per item): the item slot's instance is taken and torn
+    // down when the flip mounts the other state.
+    assert!(
+        text.contains("s.take()") && text.contains("inst.frag.teardown(h)"),
+        "the unmount takes and tears the instance down per item: {text}"
+    );
+    // The leg's per-item props re-apply per replay pass through the M13
+    // children-fn discipline (mounted-guarded by the instance itself).
+    assert!(
+        text.contains("fn children_f"),
+        "the leg use's children fn exists (the per-item props re-application): {text}"
+    );
+    let reconcile = text
+        .split("fn reconcile_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the keyed reconcile fn is emitted")
+        .to_string();
+    // The keyed plan mirrors the store WITHOUT building (the flip builds,
+    // the plan mirrors): insert slots `None` (the instance mounts only if
+    // the item's flip is on), remove tears down, move repositions.
+    assert!(
+        reconcile.contains("self.panel.insert(index, ::core::option::Option::None)"),
+        "the insert arm slots None (the flip owns the build): {reconcile}"
+    );
+    assert!(
+        !reconcile.contains("Panel::build"),
+        "the reconcile never builds the leg store (the flip owns it): {reconcile}"
+    );
+    assert!(
+        reconcile.contains("self.panel.remove(index)")
+            && reconcile.contains("inst.frag.teardown(h)"),
+        "the remove arm tears the item's instance down with the item: {reconcile}"
+    );
+}
+
+#[test]
+fn item_branch_use_with_else_leg_mounts_both_ways() {
+    // The else-leg half of the lift (the M11 tracked-leg discipline): both
+    // legs may carry their own component uses — the transition disposes
+    // the outgoing leg's instances (the M10 both-legs dispose-list
+    // discipline, per item) and the mounting leg builds fresh. The
+    // per-item leg tracker keeps the two legs apart.
+    let src = r#"import { For, Show } from "solid-js";
+export function App() {
+  const [items, setItems] = createSignal(["alpha", "b"]);
+  return (
+    <ul>
+      <For each={items()} key={(n) => n}>
+        {(n) => (
+          <Show when={n.length > 1} fallback={<Badge label={n} />}>
+            <Panel label={n} />
+          </Show>
+        )}
+      </For>
+    </ul>
+  );
+}
+
+export function Panel({ label }) {
+  return <b class="tag">{label}</b>;
+}
+
+export function Badge({ label }) {
+  return <i class="mini">{label}</i>;
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "item-branch-use-else.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect("codegen: a use on each leg of an item branch compiles")
+        .text;
+    assert!(
+        text.contains("pub panel: ::alloc::vec::Vec<::core::option::Option<Panel>>"),
+        "the then leg's use owns its per-item store: {text}"
+    );
+    assert!(
+        text.contains("pub badge: ::alloc::vec::Vec<::core::option::Option<Badge>>"),
+        "the else leg's use owns its per-item store: {text}"
+    );
+    assert!(
+        text.contains("legs_f1_d0: ::alloc::vec::Vec<u8>"),
+        "the else leg keeps its per-item tracker (the M11 discipline): {text}"
+    );
+    assert!(
+        text.contains("Panel::build(h, PanelProps::default())")
+            && text.contains("Badge::build(h, BadgeProps::default())"),
+        "each leg builds its own use at the flip: {text}"
+    );
+    let apply = text
+        .split("fn apply_item_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the per-item apply fn is emitted")
+        .to_string();
+    assert!(
+        apply.contains("branch_use_build_f") && apply.contains("branch_use_dispose_f"),
+        "the flip drives both legs' helpers (the transition disposes both, the mounting          leg builds): {apply}"
+    );
+}
+
+#[test]
+fn item_branch_use_compiles_on_the_vue_leg() {
+    // The Vue leg of the lift (ADR-014 parity): `v-for` + `v-if` on a
+    // component element lowers to the same branch-in-item shape and
+    // compiles byte-consistently — the store, the flip build, and the
+    // mirrors match the Solid leg.
+    let src = r#"<script setup lang="ts">
+import { ref } from "vue";
+
+defineOptions({ name: "App" });
+
+const items = ref(["alpha", "beta"]);
+</script>
+
+<template>
+  <ul>
+    <Panel v-for="n in items" :key="n" v-if="n.length > 1" :label="n" />
+  </ul>
+</template>
+<script setup lang="ts">
+defineOptions({ name: "Panel" });
+const { label } = defineProps<{ label: string }>();
+</script>
+<template><b class="tag">{{ label }}</b></template>
+"#;
+    let module = lig_parse_vue::lower_module(src, "item-branch-use.vue").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect("codegen: the Vue leg of the branch-in-item component lift compiles")
+        .text;
+    assert!(
+        text.contains("pub panel: ::alloc::vec::Vec<::core::option::Option<Panel>>"),
+        "the Vue leg's leg use owns the per-item × per-mount store: {text}"
+    );
+    assert!(
+        text.contains("Panel::build(h, PanelProps::default())"),
+        "the Vue leg's flip builds per item × per mount: {text}"
+    );
+}
+
+#[test]
+fn module_template_ordinals_are_module_global() {
+    // The M50 drift review's open finding (docs/m50/REPORT.md, "Remaining
+    // gaps / risks"): "`lig build` on the committed `branch-leg-fill-ref`
+    // fixture fails the chained map's own anchor check — the module link
+    // table keys per-component template ids (`DYNAMIC_BASE + tid`) and two
+    // components' `TPL_T1` statics collide on one ordinal, so the second
+    // component's template link anchors against the first's offset." The
+    // fix: `generate_module` remaps every component's template ids onto the
+    // module-global space (component order, running index), so every
+    // recorded template ordinal is unique and anchors its own marker.
+    let src = include_str!("../../../fixtures/conformance/branch-leg-fill-ref/input.solid.tsx");
+    let module = lig_parse_solid::lower_module(src, "branch-leg-fill-ref.tsx").expect("lower");
+    let generated = lig_codegen::generate_module(&module).expect("module codegen");
+    let mut ordinals: Vec<u32> = generated.links.links.iter().map(|l| l.ir_ordinal).collect();
+    let recorded = ordinals.len();
+    ordinals.sort_unstable();
+    ordinals.dedup();
+    assert_eq!(
+        ordinals.len(),
+        recorded,
+        "every module ordinal is unique: {ordinals:?}"
+    );
+    for (tid, name) in &generated.links.templates {
+        let ordinal = lig_codegen::DYNAMIC_BASE + tid;
+        let link = generated
+            .links
+            .links
+            .iter()
+            .find(|l| l.ir_ordinal == ordinal)
+            .unwrap_or_else(|| panic!("template {name}: ordinal {ordinal} recorded"));
+        let at = &generated.text[link.generated_offset as usize..];
+        assert!(
+            at.starts_with(&format!("static {name}:")),
+            "ordinal {ordinal} anchors its own marker ({name}): {:.40}",
+            &generated.text[link.generated_offset as usize..]
+        );
+    }
 }
