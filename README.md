@@ -396,13 +396,14 @@ bodies admit: M15 through M47).
 | M48       | The ref lift for branch-fill content (the parent-state channel: the capture mirror + the parent's own pull) | [report](docs/m48/REPORT.md) |
 | M49       | The branch-leg receiver of the parent-state channel (per-mount fill refs pulled through the mounting arm) | [report](docs/m49/REPORT.md) |
 | M50       | The item-slot receiver of the parent-state channel (per-item fill refs pulled through the M13 store's mirrors) | [report](docs/m50/REPORT.md) |
+| M51       | The nested item-slot receiver of the parent-state channel (per-item² fill refs pulled through the squared M13 store and the inner replay's mirrors) | [report](docs/m51/REPORT.md) |
 
 M0–M11 (the frontends, IR, admission, codegen, runtime, slots and branch assembly) are covered
 by the reports below and the [composition table](#what-composes).
 
 ## Learn more
 
-- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m50/`: what each milestone delivered and measured
+- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m51/`: what each milestone delivered and measured
 - [docs/appendix-a.md](docs/appendix-a.md) — the annotated generated unit every gate pins
 - [Admission rules](docs/admission/rules.md) — the Deny/Lint/Allow table · the [15-doc diagnostic catalog](docs/errors/)
 - [fixtures/README.md](fixtures/README.md) — the conformance contract both frontends must satisfy
