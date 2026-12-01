@@ -121,7 +121,11 @@ pub fn lower_module(source: &str, path: &str) -> Result<ViewModule, Vec<LigDiagn
 /// the generated reconcile mirrors the keyed plan onto a
 /// `Vec<Option<Child>>` instance store (build+attach on insert, teardown on
 /// remove, reposition on move), so each live item owns its instance —
-/// DIRECT item-body uses only; branch-in-item uses stay denied. v-if
+/// DIRECT item-body uses; and since M52 branch-in-item uses admit too —
+/// per-item × per-mount instance identity (the Solid leg's story, mirrored):
+/// the item replay's branch arm builds per item at the flip, the store
+/// mirrors the keyed plan without building, and the leg's per-item props
+/// re-apply per replay pass. v-if
 /// branches outside lists admit (per-mount identity).
 fn own_tree_contract(module: &ViewModule, root: FragmentId, diags: &mut Vec<LigDiagnostic>) {
     // The walk state: `(fragment, in_for, item_branch)` — see the Solid
@@ -133,11 +137,6 @@ fn own_tree_contract(module: &ViewModule, root: FragmentId, diags: &mut Vec<LigD
         };
         for d in &frag.dynamics {
             let why = match (&d.kind, in_for, item_branch) {
-                (DynamicKind::Component(_), _, true) => Some(
-                    "component uses inside list item branches are not admitted — per-item \
-                          instance identity covers the direct item-body use; branch-in-item \
-                          composition is the follow-up (hoist the use out of the body)",
-                ),
                 (DynamicKind::Slot { .. }, true, true) => Some(
                     "slot outlets inside list item branches are not admitted — per-item slot \
                           assembly covers the direct item-body outlet; branch-in-item slot \
