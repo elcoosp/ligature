@@ -534,3 +534,15 @@ name = "codegen_item_branch_fill_ref_composed"
 metric = "time"
 budget = 15000.0
 note = "M54 reference median 2615.4 µs (codegen/item-branch-fill-ref-composed bench); ≈5.7× headroom"
+
+# M55 (the branch-in-item slot outlet): a `<Slot>` outlet on a DIRECT If leg
+# of a For body mounts its own fallback onto the leg's branch fragment per
+# item × per mount — the flip's `branch_slot_build` helper (mount + initial
+# binds), the replay's `branch_slot_replay` (re-apply), the leg-surface
+# admission, and the per-item-slot reaction filtering ride `generate_module`
+# on top of the M14 direct-body slot assembly.
+[[budget]]
+name = "codegen_item_branch_slot"
+metric = "time"
+budget = 5500.0
+note = "M55 reference median 967.3 µs (codegen/item-branch-slot bench); ≈5.7× headroom"
