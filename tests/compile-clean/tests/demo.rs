@@ -10,10 +10,10 @@ use compile_clean::{
     for_event_dodec, for_event_hepta, for_event_hexa, for_event_item_branch, for_event_nested,
     for_event_nono, for_event_octo, for_event_penta, for_event_quad, for_event_tredec,
     for_event_undec, for_keyed, for_list, item_branch_component, item_branch_fill_ref,
-    item_fill_ref, list_component, list_slot, nested_item_fill_ref, per_mount_fill_ref,
-    per_mount_nested_fill_ref, show_else, slots_branch_component, slots_branch_outlet,
-    slots_component, slots_dynamic, slots_named, slots_nested, slots_structural, template_ref,
-    v_model,
+    item_branch_fill_ref_composed, item_fill_ref, list_component, list_slot, nested_item_fill_ref,
+    per_mount_fill_ref, per_mount_nested_fill_ref, show_else, slots_branch_component,
+    slots_branch_outlet, slots_component, slots_dynamic, slots_named, slots_nested,
+    slots_structural, template_ref, v_model,
 };
 use lig_runtime::{EvData, SlotOrigin, key_hash};
 use mock_host::{Commit, MockHost};
@@ -5903,4 +5903,127 @@ fn item_branch_fill_ref_pulls_per_item_per_mount_through_the_flip() {
         gamma_fill, alpha_fill,
         "distinct items capture distinct nodes"
     );
+}
+
+#[test]
+fn composed_item_branch_fill_ref_pulls_per_item_per_mount_through_the_composed_apply() {
+    // The branch-in-item leg's fill-ref receiver on a COMPOSED list body
+    // (ADR-0068, M54 — the M53 report's "Remaining gaps / risks" first
+    // bullet: "A `ref` in a branch-in-item leg's branch-fill on a COMPOSED
+    // list body keeps the precise denial — the receiver rides the DIRECT
+    // item replay's branch arm ... a composed list body's reconcile owns its
+    // own apply fn ... so the pull's moment is the composed apply's flip arm
+    // — a follow-up of its own"; and the CHANGELOG M53 entry's same line:
+    // "the composed reconcile's own apply fn wires the pull in a follow-up").
+    // The committed `item_branch_fill_ref_composed` unit — the same artifact
+    // the parity gate byte-pins on both frontend legs — built on the mock
+    // host. The For lives on the mounted then-leg of App's `Show when={on}`
+    // (the M8 composed shape — a list-in-branch), so its reconcile is the
+    // receiver-parameterized associated fn (no `self`); the per-item ×
+    // per-mount ref store threads as a `&mut Vec` param, the keyed plan
+    // mirrors it WITHOUT pulling (insert `None`, move repositions, remove
+    // drops), and the shared `apply_item_f`'s flip arm pulls the capture per
+    // item × per mount (the build moment) with the replay re-pulling per pass.
+    let mut h = MockHost::new();
+    let mut app = item_branch_fill_ref_composed::App::build(
+        &mut h,
+        item_branch_fill_ref_composed::AppProps::default(),
+    );
+    // Build: the first flush mounted App's Show (on=true) and ran the
+    // composed For's reconcile over rows=["alpha","b"] — alpha (len > 1)
+    // flipped the then leg (the Panel built + stored at index 0), b flipped
+    // the else leg (the Badge built at index 1). The shared apply's flip arm
+    // pulled the capture per item × per mount: alpha's ref slot holds its
+    // Panel's body-fill node; b's ref slot stays None (the else leg carries
+    // no Panel, no fill ref).
+    assert_eq!(app.panel.len(), 2, "the then-leg store tracks both items");
+    assert_eq!(app.badge.len(), 2, "the else-leg store tracks both items");
+    let alpha_fill = app.panel[0]
+        .as_ref()
+        .expect("alpha's then leg mounted: the Panel built")
+        .frag
+        .branch(0)
+        .expect("alpha's Panel branch mounted")
+        .slot_fill(0)
+        .expect("the ref fill mounted")
+        .hole(0);
+    assert_eq!(
+        app.ref_mark_f4_d0[0],
+        Some(alpha_fill),
+        "the composed apply's flip arm pulled the capture per item × per mount (alpha)"
+    );
+    assert!(
+        app.panel[1].is_none(),
+        "b's then slot stays empty (the flip owns the build, b flipped the else leg)"
+    );
+    assert_eq!(
+        app.ref_mark_f4_d0[1], None,
+        "b's ref slot stays None (the else leg carries no fill ref)"
+    );
+    // A keyed move: the LIS plan repositions the SAME instance (M13) and the
+    // ref entry repositions with it — the capture rides the instance's own
+    // fragment, so the pull address moves with the item (zero rebuilds).
+    let creates = h.count_kind("Create");
+    app.set_rows(vec!["b".into(), "alpha".into()]);
+    lig_runtime::flush(&mut app, &mut h);
+    assert_eq!(
+        h.count_kind("Create"),
+        creates,
+        "a keyed move rebuilds nothing (per-item identity survives reorders)"
+    );
+    let alpha_moved = app.panel[1]
+        .as_ref()
+        .expect("alpha repositioned to index 1")
+        .frag
+        .branch(0)
+        .expect("alpha's Panel branch mounted")
+        .slot_fill(0)
+        .expect("the ref fill mounted")
+        .hole(0);
+    assert_eq!(alpha_moved, alpha_fill, "the SAME instance rode the move");
+    assert_eq!(
+        app.ref_mark_f4_d0[1],
+        Some(alpha_fill),
+        "the composed move mirror repositioned the ref entry with the item"
+    );
+    assert_eq!(
+        app.ref_mark_f4_d0[0], None,
+        "b's ref slot stays None after the move (b's then leg never mounted)"
+    );
+    // Remove + insert: the outgoing item's ref entry drops with the item,
+    // and the fresh item's flip pulls its own capture (per item × per mount).
+    app.set_rows(vec!["gamma".into(), "alpha".into()]);
+    lig_runtime::flush(&mut app, &mut h);
+    assert_eq!(
+        app.ref_mark_f4_d0[1],
+        Some(alpha_fill),
+        "alpha's ref entry survived the remove + insert (keyed identity)"
+    );
+    let gamma_fill = app.panel[0]
+        .as_ref()
+        .expect("gamma's then leg mounted")
+        .frag
+        .branch(0)
+        .expect("gamma's Panel branch mounted")
+        .slot_fill(0)
+        .expect("the ref fill mounted")
+        .hole(0);
+    assert_eq!(
+        app.ref_mark_f4_d0[0],
+        Some(gamma_fill),
+        "the fresh item's flip pulled its own capture (per item × per mount)"
+    );
+    assert_ne!(
+        gamma_fill, alpha_fill,
+        "distinct items capture distinct nodes"
+    );
+    // The composed-specific seam (the M8 list-in-branch shape): the For's
+    // table hangs on the mounted then-leg of App's `Show when={on}`, so the
+    // reconcile is the receiver-parameterized associated fn (no `self`) — the
+    // per-item × per-mount ref store threaded as a `&mut Vec` param, the
+    // shared `apply_item_f`'s flip arm pulling per item × per mount. The
+    // direct M53 demo pins the same pull through the direct reconcile; this
+    // composed demo pins it through the composed one. (The branch-unmount
+    // drain of the leg ref store is a separate dispose-path gap — carried,
+    // unchanged, see the M54 report's remaining-gaps.)
 }
