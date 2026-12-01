@@ -35,7 +35,7 @@ leg's `setX` destructures because template assignments synthesize
 match the Solid leg's bindings (the names ride the canonical `strings`
 table).
 
-## Behavior fixtures (62)
+## Behavior fixtures (63)
 
 | Fixture | Behavior pinned |
 | --- | --- |
