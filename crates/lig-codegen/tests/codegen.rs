@@ -4221,6 +4221,131 @@ export function Badge({ label }) {
 }
 
 #[test]
+fn composed_item_branch_use_branch_fill_ref_compiles_and_pulls_per_item_per_mount() {
+    // The branch-in-item leg's fill-ref receiver on a COMPOSED list body
+    // (ADR-0067 §4's named follow-up — docs/m53/REPORT.md, "Remaining gaps /
+    // risks", first bullet: "A `ref` in a branch-in-item leg's branch-fill on
+    // a COMPOSED list body keeps the precise denial — the receiver rides the
+    // DIRECT item replay's branch arm (the `branch_use_build`/`replay` helpers
+    // the direct `emit_item_method` emits); a composed list body's reconcile
+    // owns its own apply fn (the receiver-parameterized shape), so the pull's
+    // moment is the composed apply's flip arm — a follow-up of its own"; and
+    // the CHANGELOG M53 entry's same line: "A COMPOSED list body's leg-use
+    // fill ref keeps the precise denial (the receiver rides the DIRECT item
+    // replay's branch arm; the composed reconcile's own apply fn wires the
+    // pull in a follow-up)"). The composed reconcile already threads the
+    // leg-ref mirrors + apply args for parity (emit_list_method_composed);
+    // `emit_item_method` — shared across the direct and composed reconciles —
+    // already emits `apply_item_f` with the `branch_use_build` pull and the
+    // `branch_use_replay` re-pull for the leg refs. The follow-up is lifting
+    // the composed denial guard so the per-item × per-mount ref store flows
+    // through the composed apply's flip arm unchanged.
+    let src = r#"import { Show, For } from "solid-js";
+export function App() {
+  let mark;
+  const [on, setOn] = createSignal(true);
+  const [rows, setRows] = createSignal(["alpha", "b"]);
+  return (
+    <Show when={on()}>
+      <ul>
+        <For each={rows()} key={(n) => n}>
+          {(n) => (
+            <Show when={n.length > 1} fallback={<Badge label={n} />}>
+              <Panel body={<b ref={mark}>hit</b>} />
+            </Show>
+          )}
+        </For>
+      </ul>
+    </Show>
+  );
+}
+
+export function Panel() {
+  const [on, setOn] = createSignal(true);
+  return (
+    <Show when={on()}>
+      <section>
+        <Slot name="body"><em>fallback</em></Slot>
+      </section>
+    </Show>
+  );
+}
+
+export function Badge({ label }) {
+  return <i class="mini">{label}</i>;
+}
+"#;
+    let module =
+        lig_parse_solid::lower_module(src, "item-branch-fill-ref-composed.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module)
+        .expect(
+            "codegen: a ref in a leg use's branch-fill on a COMPOSED list body compiles — the \
+             branch-in-item leg's fill-ref receiver (ADR-0067 §4's follow-up) delivers the capture \
+             per item × per mount through the composed apply's flip arm",
+        )
+        .text;
+    // The per-item × per-mount ref store (the M13 element shape, one slot per
+    // item — keyed per use site by the `legs_f{body}_d{di}` discipline). The
+    // composed reconcile threads the ref field as a `&mut Vec` param (the M13
+    // store plumbing, the M27 leg-tracker precedent — the receiver-parameterized
+    // associated fn takes no `self`).
+    assert!(
+        text.contains("pub ref_mark_f") && text.contains("&mut ::alloc::vec::Vec<"),
+        "the leg use owns a per-item ref store threaded through the composed reconcile as a `&mut \
+         Vec` param (`ref_mark_f{{leg}}_d{{di}}: Vec<Option<NodeId>>`): {text}"
+    );
+    // The composed keyed plan mirrors the ref store WITHOUT pulling (insert
+    // slots `None`, move repositions, remove drops — the capture rides the
+    // instance's own fragment, M13-stable moves reposition it).
+    let reconcile = text
+        .split("fn reconcile_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the composed reconcile is emitted")
+        .to_string();
+    assert!(
+        reconcile.contains("ref_mark_f")
+            && reconcile.contains(".insert(index, ::core::option::Option::None)"),
+        "the composed insert arm slots `None` into the ref store (the flip pulls later): {reconcile}"
+    );
+    assert!(
+        reconcile.contains(".remove(index)"),
+        "the composed remove arm drops the ref entry with the item: {reconcile}"
+    );
+    // The flip helpers exist (build / dispose / replay — the M52 trio,
+    // emitted by the shared `emit_item_method` for both reconciles).
+    assert!(
+        text.contains("fn branch_use_build_f")
+            && text.contains("fn branch_use_dispose_f")
+            && text.contains("fn branch_use_replay_f"),
+        "the flip helpers exist (the M52 per-use trio, shared across both reconciles): {text}"
+    );
+    // The capture records on the mounted fill (ADR-0062, unchanged) and the
+    // pull resolves it through the child's fill container — both the flip's
+    // build moment and the replay's re-pull land the node in the per-item
+    // ref slot (the composed apply's flip arm + the shared replay re-pull).
+    assert!(
+        text.contains("f.capture_ref(0usize, n)"),
+        "the fill callback records the capture (ADR-0062, unchanged): {text}"
+    );
+    assert!(
+        text.contains(".and_then(|f| f.captured_ref(0usize))"),
+        "the pull resolves the recorded capture through the child's fill container: {text}"
+    );
+    let apply = text
+        .split("fn apply_item_f")
+        .nth(1)
+        .and_then(|rest| rest.split("fn ").next())
+        .expect("the per-item apply fn is emitted")
+        .to_string();
+    assert!(
+        apply.contains("ref_mark_f") && apply.contains("[ix] = ::core::option::Option::Some(n)"),
+        "the composed apply writes the pulled node into the per-item ref slot (the flip + the \
+         replay re-pull ride the shared `apply_item_f`): {apply}"
+    );
+}
+
+#[test]
 fn item_branch_use_with_else_leg_mounts_both_ways() {
     // The else-leg half of the lift (the M11 tracked-leg discipline): both
     // legs may carry their own component uses — the transition disposes
