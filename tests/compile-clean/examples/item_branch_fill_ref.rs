@@ -123,17 +123,18 @@ fn main() {
     );
 
     // 4. The boundary stays honest — the shapes the receiver does NOT reach:
-    //    a leg-use fill ref on a COMPOSED list body keeps the denial (the
-    //    receiver rides the DIRECT item replay's branch arm; the composed
-    //    reconcile's own apply fn wires the pull in a follow-up), slot
-    //    composition keeps the sticky E001 denial, reactive fill content
-    //    keeps the M14 state-to-per-item fan-out denial, and the cube-deeper
-    //    item subtree keeps the per-item² boundary denial (one mechanism per
-    //    milestone).
+    //    branch-in-item slot composition keeps the sticky E001 denial, reactive
+    //    fill content keeps the M14 state-to-per-item fan-out denial, and the
+    //    cube-deeper item subtree keeps the per-item² boundary denial (one
+    //    mechanism per milestone). The composed list body's leg-use fill ref —
+    //    the M53 remaining-gap this demo named as denied — now admits through
+    //    the composed reconcile's own apply fn (ADR-0068, M54; see the
+    //    `item_branch_fill_ref_composed` walkthrough).
     println!(
-        "boundary: a composed-leg fill ref, slot composition, reactive fills, \
-         and the cube-deeper item subtree keep their precise denials (fail-closed \
-         — one mechanism per milestone)"
+        "boundary: slot composition, reactive fills, and the cube-deeper item \
+         subtree keep their precise denials (fail-closed — one mechanism per \
+         milestone); the composed-leg fill ref the M53 demo named as denied \
+         now admits (ADR-0068, M54)"
     );
     println!("item_branch_fill_ref walkthrough complete.");
 }
