@@ -35,7 +35,7 @@ leg's `setX` destructures because template assignments synthesize
 match the Solid leg's bindings (the names ride the canonical `strings`
 table).
 
-## Behavior fixtures (60)
+## Behavior fixtures (61)
 
 | Fixture | Behavior pinned |
 | --- | --- |
@@ -99,6 +99,7 @@ table).
 | `branch-fill-event` | the event lift for branch-fill content (M40, ADR-0054): the same shape with `onClick={() => setTag("y")}`/`@click="tag = 'y'"` on the fill — the callback attaches the parent-owned record through the record channel keyed per branch mount (`Fragment::attach_forward` on the mounted fill, the parent's `HandlerId` as compile-time data), dispatch resolves through `Fragment::forward` and rides the PARENT's fire fn, the attach is idempotent per mount, and the unfilled second use keeps the outlet's own fallback; refs keep the precise denial |
 | `branch-fill-html` | the html lift for branch-fill content (M47, ADR-0061): the same shape with `innerHTML={rich()}`/`v-html="rich"` in the fill — one string-typed expression whose value IS the html text — the parent delivers it as `FillVal::Str` through the same mirrors (the whole-style spelling, ADR-0049), the callback arm applies it wholesale (`Fragment::set_html`, the html run arm's spelling — the profile tier was decided at admission: web lints LIG-W105 and lowers, layout keeps LIG-E117), re-delivery re-applies through the value tick, and the unfilled second use keeps the outlet's own fallback; the ref half rides the parent-state channel (ADR-0062, `branch-fill-ref`) |
 | `branch-fill-ref` | the ref lift for branch-fill content (M48, ADR-0062): the same shape with a text bind AND `ref={mark}`/`ref="mark"` in the fill — the callback's capture section records the mounted fill hole's node on the fill's own fragment (`Fragment::capture_ref`, overwrite-per-slot idempotence), the parent's own code pulls it (`Fragment::captured_ref` through the child's fill container: the build pull after the child built, the prop-pass arm's re-pull after each delivery's flush), a child-driven branch cycle re-records the capture on the fresh skeleton and the next delivery lands it in the parent's field, and the unfilled second use keeps the outlet's own fallback |
+| `branch-leg-fill-ref` | the branch-leg receiver of the parent-state channel (M49, ADR-0063): the SAME ref-in-fill shape on a use that sits ON a branch leg (`<Show>`/`v-if` wraps the `Panel` use) — the mounting arm's leg walk pulls the capture guarded on the `Option` instance field right after the child's build (the M25 spelling; the build pull of the direct path has no receiver here), the delivery arm re-pulls after each flush through the guard binding, an App-driven branch cycle re-pulls AT MOUNT, a child-driven cycle leaves the field stale until the next delivery's re-pull (the ADR-0062 staleness discipline, per mount), and the direct-use twin keeps the outlet's own fallback; the per-item shapes (a list body, a branch-in-item leg, a deeper item subtree) keep one precise denial |
 
 ## Rules
 
