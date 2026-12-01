@@ -9,10 +9,11 @@ use compile_clean::{
     for_composed_content, for_event, for_event_composed, for_event_cube, for_event_dec,
     for_event_dodec, for_event_hepta, for_event_hexa, for_event_item_branch, for_event_nested,
     for_event_nono, for_event_octo, for_event_penta, for_event_quad, for_event_tredec,
-    for_event_undec, for_keyed, for_list, item_branch_component, item_fill_ref, list_component,
-    list_slot, nested_item_fill_ref, per_mount_fill_ref, per_mount_nested_fill_ref, show_else,
-    slots_branch_component, slots_branch_outlet, slots_component, slots_dynamic, slots_named,
-    slots_nested, slots_structural, template_ref, v_model,
+    for_event_undec, for_keyed, for_list, item_branch_component, item_branch_fill_ref,
+    item_fill_ref, list_component, list_slot, nested_item_fill_ref, per_mount_fill_ref,
+    per_mount_nested_fill_ref, show_else, slots_branch_component, slots_branch_outlet,
+    slots_component, slots_dynamic, slots_named, slots_nested, slots_structural, template_ref,
+    v_model,
 };
 use lig_runtime::{EvData, SlotOrigin, key_hash};
 use mock_host::{Commit, MockHost};
@@ -5796,5 +5797,110 @@ fn item_branch_component_mounts_per_item_per_mount() {
         app.badge.len(),
         2,
         "the stores stay in lockstep with the items"
+    );
+}
+
+#[test]
+fn item_branch_fill_ref_pulls_per_item_per_mount_through_the_flip() {
+    // The branch-in-item leg's fill-ref receiver (ADR-0067, M53 — the M52
+    // report's "Remaining gaps / risks" first bullet: "The branch-in-item
+    // leg's fill-ref receiver keeps the precise denial — the M52 lift admits
+    // the uses, the per-item × per-mount store does not deliver fill refs yet
+    // (the receiver is the next mechanism)"). The committed
+    // `item_branch_fill_ref` unit — the same artifact the parity gate
+    // byte-pins on both frontend legs — built on the mock host. A `ref` in
+    // the branch-mount fill of the then leg's `Panel` use delivers per item ×
+    // per mount: the flip's pull lands the capture at the build moment (the
+    // instance builds per item × per mount, not at the reconcile insert), the
+    // keyed plan mirrors the ref store WITHOUT pulling (insert `None`, move
+    // repositions, remove drops), and the replay re-pulls per pass.
+    let mut h = MockHost::new();
+    let mut app =
+        item_branch_fill_ref::App::build(&mut h, item_branch_fill_ref::AppProps::default());
+    // Build: the first flush ran the reconcile — alpha (len > 1) flipped the
+    // then leg (the Panel built + stored at index 0), b flipped the else leg
+    // (the Badge built at index 1). The flip's pull landed the capture per
+    // item × per mount: alpha's ref slot holds its Panel's body-fill node;
+    // b's ref slot stays None (the else leg carries no Panel, no fill ref).
+    assert_eq!(app.panel.len(), 2, "the then-leg store tracks both items");
+    assert_eq!(app.badge.len(), 2, "the else-leg store tracks both items");
+    let alpha_fill = app.panel[0]
+        .as_ref()
+        .expect("alpha's then leg mounted: the Panel built")
+        .frag
+        .branch(0)
+        .expect("alpha's Panel branch mounted")
+        .slot_fill(0)
+        .expect("the ref fill mounted")
+        .hole(0);
+    assert_eq!(
+        app.ref_mark_f3_d0[0],
+        Some(alpha_fill),
+        "the flip's pull landed the capture per item × per mount (alpha)"
+    );
+    assert!(
+        app.panel[1].is_none(),
+        "b's then slot stays empty (the flip owns the build, b flipped the else leg)"
+    );
+    assert_eq!(
+        app.ref_mark_f3_d0[1], None,
+        "b's ref slot stays None (the else leg carries no fill ref)"
+    );
+    // A keyed move: the LIS plan repositions the SAME instance (M13) and the
+    // ref entry repositions with it — the capture rides the instance's own
+    // fragment, so the pull address moves with the item (zero rebuilds).
+    let creates = h.count_kind("Create");
+    app.set_items(vec!["b".into(), "alpha".into()]);
+    lig_runtime::flush(&mut app, &mut h);
+    assert_eq!(
+        h.count_kind("Create"),
+        creates,
+        "a keyed move rebuilds nothing (per-item identity survives reorders)"
+    );
+    let alpha_moved = app.panel[1]
+        .as_ref()
+        .expect("alpha repositioned to index 1")
+        .frag
+        .branch(0)
+        .expect("alpha's Panel branch mounted")
+        .slot_fill(0)
+        .expect("the ref fill mounted")
+        .hole(0);
+    assert_eq!(alpha_moved, alpha_fill, "the SAME instance rode the move");
+    assert_eq!(
+        app.ref_mark_f3_d0[1],
+        Some(alpha_fill),
+        "the move mirror repositioned the ref entry with the item"
+    );
+    assert_eq!(
+        app.ref_mark_f3_d0[0], None,
+        "b's ref slot stays None after the move (b's then leg never mounted)"
+    );
+    // Remove + insert: the outgoing item's ref entry drops with the item,
+    // and the fresh item's flip pulls its own capture (per item × per mount).
+    app.set_items(vec!["gamma".into(), "alpha".into()]);
+    lig_runtime::flush(&mut app, &mut h);
+    assert_eq!(
+        app.ref_mark_f3_d0[1],
+        Some(alpha_fill),
+        "alpha's ref entry survived the remove + insert (keyed identity)"
+    );
+    let gamma_fill = app.panel[0]
+        .as_ref()
+        .expect("gamma's then leg mounted")
+        .frag
+        .branch(0)
+        .expect("gamma's Panel branch mounted")
+        .slot_fill(0)
+        .expect("the ref fill mounted")
+        .hole(0);
+    assert_eq!(
+        app.ref_mark_f3_d0[0],
+        Some(gamma_fill),
+        "the fresh item's flip pulled its own capture (per item × per mount)"
+    );
+    assert_ne!(
+        gamma_fill, alpha_fill,
+        "distinct items capture distinct nodes"
     );
 }
