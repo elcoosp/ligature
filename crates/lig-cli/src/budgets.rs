@@ -356,7 +356,8 @@ fn samples_for(name: &str) -> usize {
         | "codegen_branch_leg_fill_ref"
         | "codegen_item_fill_ref"
         | "codegen_nested_item_fill_ref"
-        | "codegen_item_branch_component" => 40,
+        | "codegen_item_branch_component"
+        | "codegen_item_branch_fill_ref" => 40,
         "runtime_instantiate"
         | "runtime_update_mask"
         | "runtime_mount_lifecycle"
@@ -1034,6 +1035,17 @@ fn measure(name: &str, root: &Path) -> f64 {
                 black_box(u);
             })
         }
+        "codegen_item_branch_fill_ref" => {
+            let src = std::fs::read_to_string(
+                root.join("fixtures/conformance/item-branch-fill-ref/input.solid.tsx"),
+            )
+            .expect("read fixture");
+            let m = lig_parse_solid::lower_module(&src, "item-branch-fill-ref.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
 
         "codegen_branch_fill_reactive" => {
             let src = branch_fill_reactive_source(root);
@@ -1282,6 +1294,7 @@ const REGISTRY: &[&str] = &[
     "codegen_item_fill_ref",
     "codegen_nested_item_fill_ref",
     "codegen_item_branch_component",
+    "codegen_item_branch_fill_ref",
     "session_compile_counter",
     "session_observe",
     "session_emit_mem",
@@ -1502,9 +1515,13 @@ mod tests {
         // codegen_for_event_tredec, the html lift adds
         // codegen_branch_fill_html, the ref lift adds
         // codegen_branch_fill_ref, the branch-leg receiver adds
-        // codegen_branch_leg_fill_ref, and the item-slot receiver adds
-        // codegen_item_fill_ref), all named, no dupes.
-        assert_eq!(REGISTRY.len(), 57);
+        // codegen_branch_leg_fill_ref, the item-slot receiver adds
+        // codegen_item_fill_ref, the nested item-slot receiver adds
+        // codegen_nested_item_fill_ref, the branch-in-item component lift
+        // adds codegen_item_branch_component, and the branch-in-item leg
+        // fill-ref receiver adds codegen_item_branch_fill_ref), all named,
+        // no dupes.
+        assert_eq!(REGISTRY.len(), 58);
         let mut sorted: Vec<_> = REGISTRY.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
