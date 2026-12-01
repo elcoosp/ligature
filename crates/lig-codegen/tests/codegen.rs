@@ -844,6 +844,53 @@ export function Inner() {
 }
 
 #[test]
+fn item_branch_outlets_mount_their_fallback_per_item_per_mount() {
+    // M55 (the slot-outlet follow-up every report since M10 named): a slot
+    // outlet on a DIRECT If leg of a For body mounts its OWN fallback into
+    // the leg's branch hole per item × per mount — the flip builds the leg
+    // (mount_branch), then mounts the fallback onto the leg fragment
+    // (branch_mut().mount_slot) and applies the fallback's item-bound binds;
+    // the per-item replay re-applies the binds through slot_fallback_mut;
+    // the branch unmount's teardown recurses into the slot (no new dispose).
+    // Plan acceptance: M14 "Outlets inside list-item BRANCHES stay denied
+    // … per-item × per-mount composition is the follow-up" — now delivered.
+    let src = r#"import { For, Show } from "solid-js";
+export function Inner() {
+  const [items, setItems] = createSignal(["alpha", "b"]);
+  return (
+    <ul>
+      <For each={items()} key={(n) => n}>
+        {(n) => (
+          <Show when={n.length > 1} fallback={<i class="mini">{n}</i>}>
+            <Slot name="row"><b class="row">{n}</b></Slot>
+          </Show>
+        )}
+      </For>
+    </ul>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "item_branch_slot.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    assert!(
+        text.contains("b.mount_slot("),
+        "the flip mounts the fallback onto the leg's branch fragment: {text}"
+    );
+    assert!(
+        text.contains("::lig_runtime::SlotOrigin::Fallback"),
+        "the per-item × per-mount mount origin is the outlet's own fallback: {text}"
+    );
+    assert!(
+        text.contains("b.slot_fallback_mut("),
+        "the per-replay fallback binds address the mounted content: {text}"
+    );
+    assert!(
+        text.contains("c.set_text(h, 0usize, &(item))"),
+        "the fallback's item-bound bind substitutes the item per replay pass: {text}"
+    );
+}
+
+#[test]
 fn list_body_outlet_state_reads_stay_fail_closed() {
     // M14 boundary: the per-item fallback's binds may read the item/index
     // only — a state read would need the flush fan-out over live items
