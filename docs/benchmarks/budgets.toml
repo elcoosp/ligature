@@ -413,6 +413,15 @@ metric = "time"
 budget = 5500.0
 note = "M47 reference median 966.77 µs (lig budgets, release, Linux x86_64; the delivered-html prop-pass arm and the set_html application arm ride generate_module); ≈5.7× headroom"
 
+# M48 (the ref lift for branch-fill content): the branch-fill ref
+# codegen workload — the callback's capture section and the parent's
+# build/prop-pass pulls ride generate_module.
+[[budget]]
+name = "codegen_branch_fill_ref"
+metric = "time"
+budget = 6100.0
+note = "M48 reference median 1102.60 µs (lig budgets, release, Linux x86_64; the capture section on the mounted fill and the parent's build/prop-pass pulls ride generate_module); ≈5.5× headroom"
+
 # M41 (per-item⁸): the octo-list codegen workload — the L8 reconcile
 # called from the hepta replay, the L8 keyed plan on the hepta item
 # fragment's own list table, and the index-oct fire fns ride
