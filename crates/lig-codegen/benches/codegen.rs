@@ -604,6 +604,26 @@ fn bench_codegen_item_branch_fill_ref_composed(c: &mut Criterion) {
     });
 }
 
+/// Lower the branch-in-item slot-outlet fixture once (M55: a `<Slot>` outlet
+/// on a DIRECT If leg of a For body mounts its own fallback onto the leg's
+/// branch fragment per item × per mount — the flip's `branch_slot_build`
+/// helper mounts the fallback + applies the item-bound binds, the replay's
+/// `branch_slot_replay` re-applies them, and the branch unmount's teardown
+/// recurses into the slot; the leg-surface admission + the per-item-slot
+/// reaction filtering ride `generate_module` on top of the M14 direct-body
+/// slot assembly), then time repeated codegen.
+fn bench_codegen_item_branch_slot(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/item-branch-slot/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "item-branch-slot.tsx").expect("fixture lowers");
+    c.bench_function("codegen/item-branch-slot", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("item-branch-slot codegens");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_codegen,
@@ -645,6 +665,7 @@ criterion_group!(
     bench_codegen_nested_item_fill_ref,
     bench_codegen_item_branch_component,
     bench_codegen_item_branch_fill_ref,
-    bench_codegen_item_branch_fill_ref_composed
+    bench_codegen_item_branch_fill_ref_composed,
+    bench_codegen_item_branch_slot
 );
 criterion_main!(benches);
