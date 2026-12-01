@@ -1301,26 +1301,191 @@ export function Panel() {
 }
 
 #[test]
-fn ref_on_a_deeper_item_subtree_fill_stays_denied() {
-    // The boundary that does NOT move (ADR-0064, one mechanism per
-    // milestone — the M27→M28→M30 recipe): a use on a DEEPER item subtree —
-    // a nested list's body — mounts per item × per item, and the nested
-    // list's reconcile rides the item replay (no per-item component store
-    // exists there to mirror). A use on a branch-in-item leg is denied at
-    // the frontends (the component uses themselves are not admitted), so
-    // the codegen backstop's message names both remaining shapes. The
-    // direct list-body shape now compiles
-    // (`item_slot_use_branch_fill_ref_compiles_and_pulls_per_item`).
+fn composed_nested_item_subtree_use_branch_fill_ref_compiles() {
+    // The nested item-slot receiver covers the COMPOSED list too (the M8
+    // shape — the OUTER For on a mounted branch or slot content, the inner
+    // For hanging on its body): the associated reconcile takes no `self`, so
+    // the squared stores and ref fields ride the call as `&mut Vec<Vec<...>>`
+    // parameters (the M13 instance-store plumbing, squared — the outer plan
+    // ops mirror onto the params and the replay passes the per-outer-item
+    // slices to the apply, which threads them into the inner reconcile).
+    let src = r#"import { Show, For } from "solid-js";
+export function App() {
+  let mark;
+  const [on, setOn] = createSignal(true);
+  const [rows, setRows] = createSignal([["a"]]);
+  return (
+    <Show when={on()}>
+      <For each={rows()} key={(g) => g.length}>
+        {(g) => (
+          <For each={g} key={(_n) => 0}>
+            {(_n) => <Panel body={<b ref={mark}>hit</b>} />}
+          </For>
+        )}
+      </For>
+    </Show>
+  );
+}
+
+export function Panel() {
+  const [on, setOn] = createSignal(true);
+  return (
+    <Show when={on()}>
+      <section>
+        <Slot name="body"><em>fallback</em></Slot>
+      </section>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_ref_nesteditem_composed.tsx")
+        .expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    assert!(
+        text.contains("pub panel: ::alloc::vec::Vec<::alloc::vec::Vec<"),
+        "the composed list's owner declares the squared per-item instance store: {text}"
+    );
+    assert!(
+        text.contains("&mut ::alloc::vec::Vec<::core::option::Option<Panel>>"),
+        "the inner reconcile takes the per-outer-item store slices as params: {text}"
+    );
+    assert!(
+        text.contains(".captured_ref("),
+        "the inner reconcile's pull resolves the capture per item × per item: {text}"
+    );
+    assert!(
+        text.contains("ref_mark_f3_d0.remove(index)"),
+        "the composed reconcile's outer plan ops mirror onto the ref params: {text}"
+    );
+    assert!(
+        text.contains("&mut panel[i]"),
+        "the composed replay passes the per-outer-item store slice to the apply: {text}"
+    );
+}
+
+#[test]
+fn nested_item_subtree_use_branch_fill_ref_compiles_and_pulls_per_item_square() {
+    // The nested item subtree's receiver of the parent-state channel
+    // (ADR-0065 — the M50 report's carried bullet, quoted: "The deeper
+    // per-item shapes keep the precise denial (the branch-in-item leg's
+    // receiver and the nested item subtree's — one mechanism per milestone;
+    // the frontends already deny the branch-in-item leg's component uses)").
+    // The NESTED ITEM SUBTREE half lifts: the use on a nested list's body
+    // mounts per item × per item (the M28 inner replay), so the parent
+    // addresses its instances through a squared store — a
+    // `Vec<Vec<Option<Child>>>` (the M13 store, one outer index × one inner
+    // index) — and its per-use ref field mirrors the same plan ops — a
+    // `Vec<Vec<Option<NodeId>>>` (the ADR-0064 ref contract, squared). The
+    // inner reconcile takes the per-outer-item slices as params (the M27
+    // leg-tracker plumbing), the insert arm builds + attaches + stores the
+    // instance and pulls the ref through the fresh instance's fill
+    // container, move repositions with the instance, remove tears the
+    // instance down and drops the entry, and the inner replay's re-pull is
+    // the delivery moment. One mechanism per milestone (the M27→M28→M30
+    // recipe): the branch-in-item leg's receiver and the cube-deeper owners
+    // keep their own precise denial
+    // (`ref_on_a_deeper_item_subtree_fill_stays_denied` — redrawn for the
+    // shapes that remain).
     let src = r#"import { For } from "solid-js";
 export function App() {
-  let box;
+  let mark;
   const [rows, setRows] = createSignal([["a"]]);
   return (
     <main>
       <For each={rows()} key={(g) => g.length}>
         {(g) => (
           <For each={g} key={(_n) => 0}>
-            {(_n) => <Panel body={<b ref={box}>hit</b>} />}
+            {(_n) => <Panel body={<b ref={mark}>hit</b>} />}
+          </For>
+        )}
+      </For>
+    </main>
+  );
+}
+
+export function Panel() {
+  const [on, setOn] = createSignal(true);
+  return (
+    <Show when={on()}>
+      <section>
+        <Slot name="body"><em>fallback</em></Slot>
+      </section>
+    </Show>
+  );
+}
+"#;
+    let module =
+        lig_parse_solid::lower_module(src, "branchfill_ref_nesteditem.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    assert!(
+        text.contains(".capture_ref("),
+        "the callback records the mounted hole on the fill fragment: {text}"
+    );
+    assert!(
+        text.contains("pub ref_mark_f"),
+        "the parent declares the per-use ref field keyed per use site: {text}"
+    );
+    assert!(
+        text.contains("pub panel: ::alloc::vec::Vec<::alloc::vec::Vec<"),
+        "the nested-body use owns a squared per-item instance store (the M13 \
+         store, one outer index × one inner index): {text}"
+    );
+    assert!(
+        text.contains("ref_mark_f2_d0: &mut ::alloc::vec::Vec<"),
+        "the inner reconcile takes the per-outer-item ref slices as params (the \
+         M27 leg-tracker plumbing): {text}"
+    );
+    assert!(
+        text.contains("&mut ::alloc::vec::Vec<::core::option::Option<Panel>>"),
+        "the inner reconcile takes the per-outer-item store slices as params \
+         (the M27 leg-tracker plumbing): {text}"
+    );
+    assert!(
+        text.contains(".captured_ref(0usize)"),
+        "the inner insert arm's pull resolves the walk-derived capture slot: {text}"
+    );
+    assert!(
+        text.contains(".insert(index, ::alloc::vec::Vec::new())"),
+        "the outer plan's insert arm sizes the squared stores' inner vecs (the \
+         flat item-slot field would insert `None`): {text}"
+    );
+    assert!(
+        text.contains("ref_mark_f2_d0[index] = ::core::option::Option::Some(n)"),
+        "the inner insert arm's pull writes the per-item ref slice: {text}"
+    );
+    assert!(
+        text.contains("ref_mark_f2_d0[i] = ::core::option::Option::Some(n)"),
+        "the inner replay's re-pull lands the fresh node per item: {text}"
+    );
+}
+
+#[test]
+fn ref_on_a_deeper_item_subtree_fill_stays_denied() {
+    // The boundary that does NOT move (ADR-0064, one mechanism per
+    // milestone — the M27→M28→M30 recipe): a use on a CUBE-DEEPER item
+    // subtree — a doubly-nested list's body — mounts per item³ through the
+    // cube replay, which the per-item² store does not reach. A use on a
+    // branch-in-item leg is denied at the frontends (the component uses
+    // themselves are not admitted), so the codegen backstop's message names
+    // both remaining shapes. The direct list-body shape compiles
+    // (`item_slot_use_branch_fill_ref_compiles_and_pulls_per_item`) and the
+    // nested list-body shape compiles too
+    // (`nested_item_subtree_use_branch_fill_ref_compiles_and_pulls_per_
+    // item_square`).
+    let src = r#"import { For } from "solid-js";
+export function App() {
+  let box;
+  const [rows, setRows] = createSignal([[["a"]]]);
+  return (
+    <main>
+      <For each={rows()} key={(g) => g.length}>
+        {(g) => (
+          <For each={g} key={(h) => h.length}>
+            {(h) => (
+              <For each={h} key={(_n) => 0}>
+                {(_n) => <Panel body={<b ref={box}>hit</b>} />}
+              </For>
+            )}
           </For>
         )}
       </For>
@@ -1342,13 +1507,13 @@ export function Panel() {
     let module =
         lig_parse_solid::lower_module(src, "branchfill_ref_deeperitem.tsx").expect("lower");
     let err = lig_codegen::generate_module(&module)
-        .expect_err("a ref on a deeper item subtree's branch-fill keeps the precise denial");
+        .expect_err("a ref on a cube-deeper item subtree's branch-fill keeps the precise denial");
     assert!(
         err.to_string().contains(
-            "a ref inside a deeper item subtree's (or a branch-in-item leg's) branch-fill \
-             keeps the precise denial",
+            "a ref inside a branch-in-item leg's (or a cube-deeper item subtree's) \
+             branch-fill keeps the precise denial",
         ),
-        "the precise reason names the deeper per-item boundary: {err}"
+        "the precise reason names the remaining deeper per-item boundary: {err}"
     );
 }
 
