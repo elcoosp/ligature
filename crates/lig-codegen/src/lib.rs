@@ -763,6 +763,71 @@ fn generate_component_pieces(
     // have been visited: the map is keyed by the fill fragment the ref lives
     // on (the leg walk meets that same fragment as the outlet's content).
     let mut per_mount_fill_refs: HashMap<u32, Vec<(String, usize)>> = HashMap::new();
+    // The ref lift for branch-fill content (ADR-0062): every `ref` dynamic
+    // inside a branch-mount fill subtree, pre-collected per use site —
+    // (use index, ref field name, capture slot, the parent's read expression
+    // to the fill container, the ref's owner fragment, the hole index,
+    // whether the use mounts per branch). The reaction walk routes these
+    // into the parent-state channel (the capture mirror + the pull) instead
+    // of the build-body capture; the build body pulls once after the child
+    // built, and the prop-pass arm re-pulls after each delivery's flush.
+    // A use on a branch leg (per-item/per-mount) keeps the precise denial —
+    // the pull walk has no stable receiver for an instance that may not
+    // exist at the parent's build.
+    let mut bfill_refs: Vec<BFillRef> = Vec::new();
+    for (ui, u) in component_uses.iter().enumerate() {
+        // Per-mount in the broad sense: the use sits on a branch leg OR on a
+        // list body (the per-item instance store) — the instance is an
+        // `Option`/item slot the parent's pull walk cannot address in v1.
+        let per_mount =
+            owner_on_branch(module, u.owner) || owner_is_list_body(module, &frags, u.owner);
+        let Some(child_root) = module.component_root(ComponentId::new(u.comp_idx as u32)) else {
+            continue;
+        };
+        for (outlet, fb) in branch_fill_wires(module, u.comp_idx, &u.ir) {
+            if subtree_is_static(module, fb) {
+                continue;
+            }
+            for (ri, (owner, hole, expr)) in fill_deliver_refs(module, fb).into_iter().enumerate() {
+                let lig_ir::expr::Expr::Local(name) = module.exprs.get(expr) else {
+                    return Err(CodegenError::Unsupported(
+                        "ref must be a local binding in v1",
+                    ));
+                };
+                if per_mount {
+                    return Err(CodegenError::Unsupported(
+                        "a ref inside a per-mount (branch or list-item) use's branch-fill \
+                         keeps the precise denial in v1 (the instance may not exist at \
+                         the parent's build; the pull walk has no receiver) — the \
+                         parent-state channel wires the single-use shape (ADR-0062)",
+                    ));
+                }
+                let Some(path) =
+                    branch_fill_path_slots(module, child_root, outlet.owner, outlet.dyn_idx)
+                else {
+                    return Err(CodegenError::Unsupported(
+                        "a ref inside a branch-fill the pull walk cannot reach keeps the \
+                         precise denial (the walk addresses the child's own branch legs \
+                         only) — ADR-0062",
+                    ));
+                };
+                bfill_refs.push(BFillRef {
+                    use_idx: ui,
+                    fname: syn::Ident::new(
+                        &format!("ref_{}", sanitize(module.strings.get(*name))),
+                        Span::call_site(),
+                    ),
+                    slot: ri,
+                    child_field: u.field.clone(),
+                    path,
+                    outlet_slot: outlet.outlet,
+                    owner,
+                    hole,
+                    per_mount,
+                });
+            }
+        }
+    }
     for rx in &rxs {
         let ReactionKind::Bind { dynamic } = rx.decl.kind else {
             continue;
@@ -2013,9 +2078,16 @@ fn generate_component_pieces(
                         // the prop-pass channel carries the evaluated parent
                         // state (the parent evaluates its own binds, ADR-0024
                         // §4), the child's value tick re-applies them.
-                        if let Some(site) = component_uses
+                        // ADR-0062: the arm also re-pulls the outlet's fill-ref
+                        // captures AFTER the child's flush — a flip inside that
+                        // flush re-recorded them on the fresh fill, so the
+                        // parent's fields land on the fresh nodes in the same
+                        // arm.
+                        let mut arm_ref_pulls: Vec<proc_macro2::TokenStream> = Vec::new();
+                        if let Some((use_idx, site)) = component_uses
                             .iter()
-                            .find(|u| u.owner == rx.decl.owner && u.dyn_idx == dynamic)
+                            .enumerate()
+                            .find(|(_, u)| u.owner == rx.decl.owner && u.dyn_idx == dynamic)
                         {
                             let wires = branch_fill_wires(module, site.comp_idx, &site.ir);
                             let recv_expr = if per_mount {
@@ -2103,6 +2175,22 @@ fn generate_component_pieces(
                                     #recv_expr.#setter(::alloc::vec![#(#items),*]);
                                 });
                             }
+                            let mut seen_pulls: HashSet<String> = HashSet::new();
+                            arm_ref_pulls.extend(
+                                bfill_refs
+                                    .iter()
+                                    .filter(|b| b.use_idx == use_idx && !b.per_mount)
+                                    .filter(|b| seen_pulls.insert(b.fname.to_string()))
+                                    .map(|b| {
+                                        let read = branch_fill_read_expr(
+                                            &quote!(self),
+                                            &b.child_field,
+                                            &b.path,
+                                            b.outlet_slot,
+                                        );
+                                        fill_ref_pull_stmt(&b.fname, b.slot, &read, &quote!(self))
+                                    }),
+                            );
                         }
                         if sets.is_empty() {
                             // No dynamic props: nothing to do per update.
@@ -2120,6 +2208,7 @@ fn generate_component_pieces(
                                 #cname => {
                                     #(#sets)*
                                     ::lig_runtime::flush(&mut self.#field, h);
+                                    #(#arm_ref_pulls)*
                                 }
                             });
                         }
@@ -2156,12 +2245,26 @@ fn generate_component_pieces(
                     DynamicKind::Ref => {
                         // Build-time: the ref local captures the hole NodeId.
                         if let lig_ir::expr::Expr::Local(name) = module.exprs.get(rx.decl.body) {
-                            ref_captures.push((
-                                sanitize(module.strings.get(*name)),
-                                dynamic as usize,
-                                ctx.clone(),
-                                rx.decl.owner,
-                            ));
+                            // The ref lift (ADR-0062): a ref inside a branch-mount
+                            // fill rides the parent-state channel — the capture
+                            // mirror on the fill fragment (the callback records it)
+                            // + the parent's own pull (build body + prop-pass arm)
+                            // — not the build-body capture below (the fill does
+                            // not exist at build; per-mount uses keep the denial,
+                            // raised where the channel is pre-collected).
+                            if bfill_refs
+                                .iter()
+                                .any(|b| b.owner == rx.decl.owner && b.hole == dynamic as usize)
+                            {
+                                // The channel's table owns this capture.
+                            } else {
+                                ref_captures.push((
+                                    sanitize(module.strings.get(*name)),
+                                    dynamic as usize,
+                                    ctx.clone(),
+                                    rx.decl.owner,
+                                ));
+                            }
                         } else {
                             return Err(CodegenError::Unsupported(
                                 "ref must be a local binding in v1",
@@ -2865,6 +2968,22 @@ fn generate_component_pieces(
         struct_fields.push(quote! { pub #fname: ::lig_runtime::NodeId });
         init_fields.push(quote! { #fname: ::lig_runtime::NodeId(u32::MAX) });
     }
+    // The ref lift (ADR-0062): the parent-state channel's ref fields — the
+    // same sentinel-initialized `NodeId` contract, written by the parent's
+    // own pulls. Deduped by field name: two use sites filling with the same
+    // ref local share one field (the last pull wins — the direct path's own
+    // two-refs-one-local discipline).
+    {
+        let mut seen_bfill_fields: HashSet<String> = HashSet::new();
+        for b in &bfill_refs {
+            if b.per_mount || !seen_bfill_fields.insert(b.fname.to_string()) {
+                continue;
+            }
+            let fname = &b.fname;
+            struct_fields.push(quote! { pub #fname: ::lig_runtime::NodeId });
+            init_fields.push(quote! { #fname: ::lig_runtime::NodeId(u32::MAX) });
+        }
+    }
 
     // Props struct: fields mirror the component's Prop declarations (§7.6).
     // M29: plus one `Option<BranchFill>` per branch-internal outlet on the
@@ -2933,6 +3052,26 @@ fn generate_component_pieces(
         let rid = *id as u8;
         pieces.push(quote! { const #cname: u8 = #rid; });
     }
+    // The ref lift (ADR-0062): the build-time pulls of the parent-state
+    // channel — the child built in the field initializers above (its
+    // build-time branch mount already ran the registered callback), so the
+    // pull resolves the recorded captures on the mounted fill's fragment.
+    // The guard keeps the sentinel when the outlet is unfilled or the
+    // branch starts unmounted; the prop-pass arm re-pulls after every
+    // delivery's flush.
+    let bfill_ref_pulls: Vec<proc_macro2::TokenStream> = {
+        let mut seen: HashSet<String> = HashSet::new();
+        bfill_refs
+            .iter()
+            .filter(|b| !b.per_mount)
+            .filter(|b| seen.insert(b.fname.to_string()))
+            .map(|b| {
+                let root = quote!(s);
+                let read = branch_fill_read_expr(&root, &b.child_field, &b.path, b.outlet_slot);
+                fill_ref_pull_stmt(&b.fname, b.slot, &read, &root)
+            })
+            .collect()
+    };
     pieces.push(quote! {
         impl #struct_name {
             #(#setters)*
@@ -2960,6 +3099,7 @@ fn generate_component_pieces(
                 #(#slot_fills)*
                 #(#ref_inits)*
                 #(#content_ref_inits)*
+                #(#bfill_ref_pulls)*
                 #(#attaches)*
                 // Initial pass: memos + binds only — dispatch-driven handler
                 // reactions run on events, never at build (§9.2 run-once).
@@ -3214,6 +3354,33 @@ fn fill_field_name(outlet: &BranchOutlet) -> String {
     )
 }
 
+/// One branch-fill ref capture of this component's use sites (ADR-0062), the
+/// parent-state channel's parent-side half: the ref field the pulls write,
+/// the walk-derived capture slot, and the pieces of the read walk (child
+/// field, branch-slot path, outlet slot) the pull renders per receiver —
+/// `s` in the build body, `self` in a run arm.
+struct BFillRef {
+    /// The use-site index into `component_uses`.
+    use_idx: usize,
+    /// The ref field ident (`ref_{name}`).
+    fname: syn::Ident,
+    /// The capture slot (the walk-derived channel key; the callback records
+    /// and the pull resolves through the same number).
+    slot: usize,
+    /// The child unit field the read walk roots at.
+    child_field: String,
+    /// The branch-slot path from the child's root to the outlet's owner If.
+    path: Vec<usize>,
+    /// The outlet's fill slot on the branch.
+    outlet_slot: usize,
+    /// The ref's owner fragment (the reaction-walk key).
+    owner: FragmentId,
+    /// The ref's hole index (the reaction-walk key).
+    hole: usize,
+    /// Whether the use mounts per branch/item — the denial case.
+    per_mount: bool,
+}
+
 /// Every branch-internal outlet reachable from a component root through its
 /// OWN branches (M29). If legs are followed (nested own branches are
 /// child-side too), but list bodies are not — item branches mount through
@@ -3274,24 +3441,27 @@ fn subtree_is_static(module: &ViewModule, frag_id: FragmentId) -> bool {
 /// channel carries (ADR-0045, the reactive branch-fill admission; grown by
 /// the attribute lift, ADR-0046, the class lift, ADR-0047, the style lift,
 /// ADR-0048, the whole-style protocol, ADR-0049, the event lift,
-/// ADR-0054, and the html lift, ADR-0061): text binds, dynamic attributes,
-/// dynamic classes, dynamic style properties, whole-object style binds,
-/// event handlers and raw-html binds — all are "parent owns it, the child
-/// applies it from delivered data" shapes the callback applies from a
-/// delivered [`FillVal`] or attaches through the record channel
-/// (`Fragment::attach_forward` on the mounted fill, the parent's
-/// `HandlerId` riding as compile-time data). A style prop's value is
-/// a string (§8.1 longhand values), so it rides the existing `Str` kind with
-/// the walk-derived prop id; a whole style's value IS the style text (§8.1),
-/// so it rides the same `Str` kind; an html bind's value IS the html text
-/// (§6.2), so it rides the same `Str` kind and applies through
-/// `Fragment::set_html` — the tiered dynamic's own host commit, whose
-/// profile tier (web = LIG-W105 lint, layout = LIG-E117 deny) was already
-/// decided at admission; an event's record is static per fill (the
+/// ADR-0054, the html lift, ADR-0061, and the ref lift, ADR-0062): text
+/// binds, dynamic attributes, dynamic classes, dynamic style properties,
+/// whole-object style binds, event handlers, raw-html binds and ref
+/// captures — all are "parent owns it, the child applies or records it"
+/// shapes the callback applies from a delivered [`FillVal`], attaches
+/// through the record channel (`Fragment::attach_forward` on the mounted
+/// fill, the parent's `HandlerId` riding as compile-time data) or records
+/// through the parent-state channel (`Fragment::capture_ref` on the
+/// mounted fill, the captured node traveling child → parent when the
+/// parent's own pull resolves [`Fragment::captured_ref`]). A style prop's
+/// value is a string (§8.1 longhand values), so it rides the existing `Str`
+/// kind with the walk-derived prop id; a whole style's value IS the style
+/// text (§8.1), so it rides the same `Str` kind; an html bind's value IS
+/// the html text (§6.2), so it rides the same `Str` kind and applies
+/// through `Fragment::set_html` — the tiered dynamic's own host commit,
+/// whose profile tier (web = LIG-W105 lint, layout = LIG-E117 deny) was
+/// already decided at admission; an event's record is static per fill (the
 /// parent's reaction id is a compile-time constant), so it rides the
-/// callback's attach section. Refs (anything the callback cannot apply or
-/// attach from delivered data — the coordination carries no parent state,
-/// ADR-0024 §4) keep the fail-closed denial.
+/// callback's attach section; a ref's capture is the mounted fill hole's
+/// node, recorded on the fill fragment and pulled by the parent's own code
+/// at build and on every delivery of the outlet (ADR-0062).
 fn subtree_fill_admits(module: &ViewModule, frag_id: FragmentId) -> bool {
     let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
         return false;
@@ -3306,6 +3476,7 @@ fn subtree_fill_admits(module: &ViewModule, frag_id: FragmentId) -> bool {
                 | DynamicKind::Style
                 | DynamicKind::Event { .. }
                 | DynamicKind::Html
+                | DynamicKind::Ref
         )
     }) && frag
         .children
@@ -3413,6 +3584,110 @@ fn fill_deliver_binds_into(
     }
     for &c in &frag.children {
         fill_deliver_binds_into(module, c, out);
+    }
+}
+
+/// The ref captures of a fill subtree, in capture order (the ref lift for
+/// branch-fill content): a pre-order walk of the fragment tree, each `ref`
+/// dynamic as `(owner fragment, hole index, ref local expr)`. Both ends of
+/// the parent-state channel derive their layout from this one walk — the
+/// callback's capture section and the parent's pull cannot disagree (the
+/// capture slot IS the position in this vec, the walk-derived key).
+fn fill_deliver_refs(module: &ViewModule, frag_id: FragmentId) -> Vec<(FragmentId, usize, ExprId)> {
+    let mut out = Vec::new();
+    fill_deliver_refs_into(module, frag_id, &mut out);
+    out
+}
+
+fn fill_deliver_refs_into(
+    module: &ViewModule,
+    frag_id: FragmentId,
+    out: &mut Vec<(FragmentId, usize, ExprId)>,
+) {
+    let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
+        return;
+    };
+    for (di, d) in frag.dynamics.iter().enumerate() {
+        if matches!(d.kind, DynamicKind::Ref) {
+            out.push((frag_id, di, d.expr));
+        }
+    }
+    for &c in &frag.children {
+        fill_deliver_refs_into(module, c, out);
+    }
+}
+
+/// The branch-slot path from a component root down to a branch-internal
+/// outlet's owner If (the ref lift's pull walk): the same traversal
+/// [`collect_branch_outlets`] uses — If legs only, slot/component subtrees
+/// never entered — ending with the owner If's own branch slot. Each step is
+/// a branch slot on the fragment the previous step resolved; the callback's
+/// `b` receiver is the branch the LAST step addresses, so the pull and the
+/// capture can never disagree. `None` when the walk cannot reach the outlet
+/// (the admission keeps such shapes upstream).
+fn branch_fill_path_slots(
+    module: &ViewModule,
+    frag_id: FragmentId,
+    owner: u32,
+    dyn_idx: usize,
+) -> Option<Vec<usize>> {
+    let frag = module.fragments.get(frag_id.get() as usize)?;
+    for (di, d) in frag.dynamics.iter().enumerate() {
+        let DynamicKind::If(i) = &d.kind else {
+            continue;
+        };
+        let slot = branch_slot_of_dynamic(frag, di as u32)?;
+        if frag_id.get() == owner && di == dyn_idx {
+            return Some(vec![slot]);
+        }
+        let legs = core::iter::once((i.then, 0usize)).chain(i.else_.map(|e| (e, 1usize)));
+        for (lid, _li) in legs {
+            if let Some(mut path) = branch_fill_path_slots(module, lid, owner, dyn_idx) {
+                path.insert(0, slot);
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// The read expression the parent's pull addresses the mounted fill
+/// container through (the ref lift): the receiver unit's child field's
+/// fragment, then the branch-slot path to the outlet's owner If, then the
+/// outlet's own fill slot — an `Option<&Fragment>` expression whose steps
+/// mirror the callback's `b` receiver and its `slot_fill_mut` accessor
+/// exactly. The receiver is `s` in the build body and `self` in a run arm.
+fn branch_fill_read_expr(
+    recv: &proc_macro2::TokenStream,
+    child_field: &str,
+    path: &[usize],
+    outlet_slot: usize,
+) -> proc_macro2::TokenStream {
+    let field = syn::Ident::new(child_field, Span::call_site());
+    let mut read = quote! { ::core::option::Option::Some(&#recv.#field.frag) };
+    for slot in path {
+        read = quote! { #read.and_then(|f| f.branch(#slot)) };
+    }
+    quote! { #read.and_then(|f| f.slot_fill(#outlet_slot)) }
+}
+
+/// One parent-side pull statement (the ref lift): resolve the recorded
+/// capture through the child's fill container and write the ref field —
+/// `ref_{name} = captured node`. The pull is the PARENT's own code (the
+/// callback never touches parent state, ADR-0024 §4); the guard keeps the
+/// sentinel when the outlet is unfilled or the slot is unrecorded.
+fn fill_ref_pull_stmt(
+    fname: &syn::Ident,
+    capture_slot: usize,
+    read: &proc_macro2::TokenStream,
+    recv: &proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
+    quote! {
+        if let ::core::option::Option::Some(n) =
+            #read.and_then(|f| f.captured_ref(#capture_slot))
+        {
+            #recv.#fname = n;
+        }
     }
 }
 
@@ -3706,6 +3981,26 @@ fn child_props_arg(
                 }
             })
         });
+        // ADR-0062: the callback additionally RECORDS the fill's ref captures
+        // on the mounted fill's own fragment — the mounted hole's node per
+        // walk-derived capture slot (`Fragment::capture_ref`,
+        // overwrite-per-slot idempotence: the value tick re-runs the callback
+        // without a remount and re-records the same node). The parent's pull
+        // resolves the mirror — the closure stays state-free.
+        let capture_walk = fill_deliver_refs(module, *fb);
+        let captures = capture_walk
+            .iter()
+            .enumerate()
+            .map(|(ri, (owner, hole, expr))| {
+                let _ = (owner, expr);
+                let hole = *hole;
+                quote! {
+                    if let ::core::option::Option::Some(f) = b.slot_fill_mut(#odi) {
+                        let n = f.hole(#hole);
+                        f.capture_ref(#ri, n);
+                    }
+                }
+            });
         if binds.is_empty() {
             quote! {
                 #fillfield: ::core::option::Option::Some(
@@ -3714,6 +4009,7 @@ fn child_props_arg(
                          b: &mut ::lig_runtime::Fragment,
                          _vals: &[::lig_runtime::FillVal]| {
                             b.mount_slot(h, #odi, ::lig_runtime::SlotOrigin::Fill, #tpl, #holes, #branches);
+                            #(#captures)*
                             #(#attaches)*
                         },
                     ) as ::lig_runtime::BranchFill,
@@ -3728,6 +4024,7 @@ fn child_props_arg(
                          vals: &[::lig_runtime::FillVal]| {
                             b.mount_slot(h, #odi, ::lig_runtime::SlotOrigin::Fill, #tpl, #holes, #branches);
                             #(#applies)*
+                            #(#captures)*
                             #(#attaches)*
                         },
                     ) as ::lig_runtime::BranchFill,
@@ -3897,8 +4194,15 @@ fn build_content_ctx(
     // lift): the callback additionally applies DELIVERED HTML — the bind's
     // value is the html text, delivered through the same mirrors and applied
     // through `Fragment::set_html` (the profile tier was decided at
-    // admission). Anything else keeps one precise denial — the boundary
-    // moves, it does not disappear.
+    // admission). ADR-0062 (the ref lift): the callback additionally
+    // RECORDS parent-authored REF captures on the mounted fill's own
+    // fragment — the mounted hole's node per walk-derived capture slot
+    // (`Fragment::capture_ref`) — and the parent's own pull resolves the
+    // mirror (`Fragment::captured_ref` through the child's fill container)
+    // at build and after each delivery's flush: the captured node is the
+    // data, and it travels child → parent through the fill fragment, so the
+    // callback never touches parent state (ADR-0024 §4). Anything else
+    // keeps one precise denial — the boundary moves, it does not disappear.
     for use_site in uses {
         let outlets = module
             .component_root(ComponentId::new(use_site.comp_idx as u32))
@@ -3917,12 +4221,13 @@ fn build_content_ctx(
                             "fill content for a child-side branch outlet carries reactions \
                              the protocol does not carry; the branch-fill callback mounts \
                              parent statics, applies delivered values, attaches \
-                             parent-owned event records and applies delivered html only — \
-                             parent-authored refs keep the fail-closed denial (the \
-                             coordination carries no parent state; the delivered binds are \
-                             statics, text, attribute, class, style-prop, whole-style \
-                             (ADR-0049), html (ADR-0061) — the record channel carries \
-                             events — ADR-0054)",
+                             parent-owned event records, applies delivered html and \
+                             records parent-authored ref captures only — the captures \
+                             travel child → parent through the fill fragment's mirror \
+                             (the pull is the parent's own code, ADR-0062) — while the \
+                             delivered binds are statics, text, attribute, class, \
+                             style-prop, whole-style (ADR-0049), html (ADR-0061) and \
+                             events ride the record channel (ADR-0054)",
                         ));
                     }
                     None => {
