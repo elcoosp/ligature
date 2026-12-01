@@ -15,8 +15,9 @@
 //! PARENT's fire fn — the parent's effect arm runs the parent's setter, and
 //! the fill's node never marks the child's schedule. A child-driven branch
 //! cycle drops the record with the fill fragment and re-attaches it on the
-//! fresh mount. Refs and html keep the fail-closed denial (the boundary
-//! moves, it does not disappear).
+//! fresh mount. The html half (ADR-0061) and the ref half (ADR-0062,
+//! the parent-state channel) rode their own lifts — the boundary moves,
+//! it does not disappear.
 //!
 //! Run without touching `dist/`:
 //!
