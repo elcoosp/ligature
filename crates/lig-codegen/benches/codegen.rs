@@ -504,6 +504,20 @@ fn bench_codegen_branch_fill_html(c: &mut Criterion) {
     });
 }
 
+/// Lower the ref branch-fill fixture once (ADR-0062: the ref lift — the
+/// capture section on the mounted fill and the parent's build/prop-pass
+/// pulls ride generate_module).
+fn bench_codegen_branch_fill_ref(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/branch-fill-ref/input.solid.tsx");
+    let module = lig_parse_solid::lower_module(src, "branch-fill-ref.tsx").expect("fixture lowers");
+    c.bench_function("codegen/branch-fill-ref", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("branch-fill-ref codegens");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_codegen,
@@ -538,6 +552,7 @@ criterion_group!(
     bench_codegen_branch_fill_style,
     bench_codegen_branch_fill_whole_style,
     bench_codegen_branch_fill_event,
-    bench_codegen_branch_fill_html
+    bench_codegen_branch_fill_html,
+    bench_codegen_branch_fill_ref
 );
 criterion_main!(benches);
