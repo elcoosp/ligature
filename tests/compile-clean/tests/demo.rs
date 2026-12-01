@@ -5,13 +5,14 @@
 use compile_clean::{
     branch_fill_attr, branch_fill_child, branch_fill_class, branch_fill_event, branch_fill_html,
     branch_fill_reactive, branch_fill_ref, branch_fill_style, branch_fill_whole_style,
-    component_use, counter, dynamic_style, effect_multi, event_object, for_composed_content,
-    for_event, for_event_composed, for_event_cube, for_event_dec, for_event_dodec, for_event_hepta,
-    for_event_hexa, for_event_item_branch, for_event_nested, for_event_nono, for_event_octo,
-    for_event_penta, for_event_quad, for_event_tredec, for_event_undec, for_keyed, for_list,
-    list_component, list_slot, per_mount_fill_ref, per_mount_nested_fill_ref, show_else,
-    slots_branch_component, slots_branch_outlet, slots_component, slots_dynamic, slots_named,
-    slots_nested, slots_structural, template_ref, v_model,
+    branch_leg_fill_ref, component_use, counter, dynamic_style, effect_multi, event_object,
+    for_composed_content, for_event, for_event_composed, for_event_cube, for_event_dec,
+    for_event_dodec, for_event_hepta, for_event_hexa, for_event_item_branch, for_event_nested,
+    for_event_nono, for_event_octo, for_event_penta, for_event_quad, for_event_tredec,
+    for_event_undec, for_keyed, for_list, list_component, list_slot, per_mount_fill_ref,
+    per_mount_nested_fill_ref, show_else, slots_branch_component, slots_branch_outlet,
+    slots_component, slots_dynamic, slots_named, slots_nested, slots_structural, template_ref,
+    v_model,
 };
 use lig_runtime::{EvData, SlotOrigin, key_hash};
 use mock_host::{Commit, MockHost};
@@ -2334,6 +2335,145 @@ fn ref_branch_fill_records_and_pulls_the_capture_through_the_branch_cycle() {
     );
     // The twin rode the whole cycle untouched.
     let bare = app.panel_2.frag.branch(0).expect("twin branch mounted");
+    assert_eq!(
+        bare.slot_origin(0),
+        Some(SlotOrigin::Fallback),
+        "the unfilled twin's fallback is untouched"
+    );
+}
+/// BRANCH-LEG REF FILL (ADR-0063 — the M48 report's carried bullet, the
+/// branch-leg half of "a real per-item parent-state protocol stays
+/// unstarted"): the use sits ON a branch leg (per-mount identity, M10/M18),
+/// so the parent-state channel's pull rides its OWN two moments — the
+/// mounting arm's leg walk guarded on the `Option` instance field (the M25
+/// capture discipline: the pull runs after the child's build, whose
+/// build-time branch mount already ran the registered callback), and the
+/// delivery arm's guarded re-pull after each flush. The App-driven branch
+/// cycle re-pulls AT MOUNT (the fresh node lands with the fresh instance);
+/// a child-driven cycle leaves the field stale until the next delivery's
+/// re-pull (the callback cannot touch parent state, ADR-0024 §4 — the
+/// ADR-0062 staleness discipline, per mount). The direct-use twin keeps its
+/// fallback through every phase.
+#[test]
+fn branch_leg_ref_fill_pulls_per_mount_through_both_moments() {
+    let mut h = MockHost::new();
+    let mut app = branch_leg_fill_ref::App::build(&mut h, branch_leg_fill_ref::AppProps::default());
+    // Build: the Show branch mounted in the initial flush, the mounting arm
+    // built the per-mount child, the child's build-time branch mount ran the
+    // registered callback, and the leg walk's pull landed the capture.
+    let inst = app.panel.as_ref().expect("per-mount child built at build");
+    let filled = inst.frag.branch(0).expect("the child's branch mounted");
+    assert_eq!(
+        filled.slot_origin(0),
+        Some(SlotOrigin::Fill),
+        "the registered callback mounted the fill at the child's build"
+    );
+    let fill = filled.slot_fill(0).expect("the ref fill mounted");
+    assert_eq!(
+        app.ref_mark,
+        fill.hole(0),
+        "the mounting arm's pull landed the captured node in the parent's field"
+    );
+    // The direct-use twin keeps its fallback.
+    let bare = app.panel_2.frag.branch(0).expect("twin branch mounted");
+    assert_eq!(
+        bare.slot_origin(0),
+        Some(SlotOrigin::Fallback),
+        "the unfilled twin's fallback is untouched"
+    );
+    // Re-delivery without a flip: the delivery arm re-applies the new text
+    // AND re-pulls the capture — zero rebuilds, same node.
+    let creates_before = h.count_kind("Create");
+    app.set_tag("tally".into());
+    lig_runtime::flush(&mut app, &mut h);
+    let inst = app.panel.as_ref().expect("child survives the delivery");
+    let filled = inst.frag.branch(0).expect("branch still mounted");
+    let fill = filled.slot_fill(0).expect("the fill survives the delivery");
+    assert_eq!(
+        app.ref_mark,
+        fill.hole(0),
+        "the delivery's re-pull keeps the field on the live hole"
+    );
+    assert_eq!(
+        h.count_kind("Create"),
+        creates_before,
+        "a re-delivery rebuilds nothing"
+    );
+    // The APP-driven branch cycle: the mounting arm disposes the per-mount
+    // instance with the leg and rebuilds it on the flip — the fresh
+    // instance's callback records the fresh capture and the leg walk's pull
+    // lands it AT MOUNT (no delivery needed).
+    let creates = h.count_kind("Create");
+    let destroys_before = h.count_kind("Destroy");
+    app.set_on(false);
+    lig_runtime::flush(&mut app, &mut h);
+    assert!(
+        app.panel.is_none(),
+        "the per-mount child unmounted with the leg"
+    );
+    let destroyed_since = h.count_kind("Destroy") - destroys_before;
+    assert!(
+        destroyed_since > 0,
+        "the leg, its child and the ref fill were torn down with it"
+    );
+    app.set_on(true);
+    lig_runtime::flush(&mut app, &mut h);
+    let inst = app.panel.as_ref().expect("the per-mount child remounted");
+    let remounted = inst.frag.branch(0).expect("the child's branch remounted");
+    let fresh = remounted
+        .slot_fill(0)
+        .expect("the ref fill remounted")
+        .hole(0);
+    assert_eq!(
+        app.ref_mark, fresh,
+        "the mounting arm's pull landed the fresh capture at mount"
+    );
+    assert_eq!(
+        h.count_kind("Create"),
+        creates + destroyed_since,
+        "the remount rebuilt exactly the surface the unmount destroyed"
+    );
+    // The CHILD-driven cycle: the fill (and its mirror) tear down with the
+    // child's branch; the remount's callback re-records the fresh hole; the
+    // parent's field is stale until the parent's own pull runs.
+    let inst = app.panel.as_mut().expect("child alive before the flip");
+    inst.set_on(false);
+    lig_runtime::flush(inst, &mut h);
+    let inst = app.panel.as_ref().expect("child survives its own flip");
+    assert!(
+        !inst.frag.branch_is(0),
+        "the child's branch unmounted (the fill and its mirror went with it)"
+    );
+    let inst = app.panel.as_mut().expect("child alive after the flip");
+    inst.set_on(true);
+    lig_runtime::flush(inst, &mut h);
+    let inst = app.panel.as_ref().expect("child alive after the flip");
+    let remounted = inst.frag.branch(0).expect("the child's branch remounted");
+    let fresh = remounted
+        .slot_fill(0)
+        .expect("the ref fill remounted")
+        .hole(0);
+    assert_ne!(
+        app.ref_mark, fresh,
+        "stale until the parent's own pull — the callback cannot write parent state"
+    );
+    // The next delivery: the delivery arm's re-pull lands the fresh node.
+    app.set_tag("fresh".into());
+    lig_runtime::flush(&mut app, &mut h);
+    let inst = app.panel.as_ref().expect("child alive after the delivery");
+    let remounted = inst.frag.branch(0).expect("branch still mounted");
+    let fill = remounted.slot_fill(0).expect("the fresh fill");
+    assert_eq!(
+        app.ref_mark,
+        fill.hole(0),
+        "the next delivery's re-pull landed the fresh node in the parent's field"
+    );
+    // The direct-use twin rode the whole cycle untouched.
+    let bare = app
+        .panel_2
+        .frag
+        .branch(0)
+        .expect("twin branch still mounted");
     assert_eq!(
         bare.slot_origin(0),
         Some(SlotOrigin::Fallback),
