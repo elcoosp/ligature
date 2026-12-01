@@ -96,7 +96,6 @@ pub fn lower_module(source: &str, path: &str) -> Result<ViewModule, Vec<LigDiagn
         let (root, props) = lower_component(&mut module, source, section, &names[idx], &mut diags);
         module.components[idx].root = root;
         module.components[idx].props = props;
-        own_tree_contract(&module, root, &mut diags);
     }
 
     if diags
@@ -107,66 +106,6 @@ pub fn lower_module(source: &str, path: &str) -> Result<ViewModule, Vec<LigDiagn
     }
     module.canonicalize();
     Ok(module)
-}
-
-/// The M10/M13/M14 own-tree contract (mirrors the Solid leg): slot outlets
-/// inside v-for bodies of a component's own template admit DIRECT item
-/// bodies since M14 — per-item slot assembly: every live item mounts the
-/// outlet's own fallback into the item's outlet hole, and the per-item
-/// replay drives the fallback's item-bound binds. Before M10 the outlet
-/// lowered silently broken: the item template carried a never-mounted
-/// outlet hole. Outlets inside list-body v-if branches stay denied (the
-/// sticky `in_for` discipline: branch-in-item slot composition is the
-/// follow-up). Component uses admit since M13 — per-item instance identity:
-/// the generated reconcile mirrors the keyed plan onto a
-/// `Vec<Option<Child>>` instance store (build+attach on insert, teardown on
-/// remove, reposition on move), so each live item owns its instance —
-/// DIRECT item-body uses; and since M52 branch-in-item uses admit too —
-/// per-item × per-mount instance identity (the Solid leg's story, mirrored):
-/// the item replay's branch arm builds per item at the flip, the store
-/// mirrors the keyed plan without building, and the leg's per-item props
-/// re-apply per replay pass. v-if
-/// branches outside lists admit (per-mount identity).
-fn own_tree_contract(module: &ViewModule, root: FragmentId, diags: &mut Vec<LigDiagnostic>) {
-    // The walk state: `(fragment, in_for, item_branch)` — see the Solid
-    // leg's [`own_tree_contract`] for the sticky discipline.
-    let mut stack = vec![(root, false, false)];
-    while let Some((frag_id, in_for, item_branch)) = stack.pop() {
-        let Some(frag) = module.fragments.get(frag_id.get() as usize) else {
-            continue;
-        };
-        for d in &frag.dynamics {
-            let why = match (&d.kind, in_for, item_branch) {
-                (DynamicKind::Slot { .. }, true, true) => Some(
-                    "slot outlets inside list item branches are not admitted — per-item slot \
-                          assembly covers the direct item-body outlet; branch-in-item slot \
-                          composition is the follow-up (hoist the outlet out of the body)",
-                ),
-                _ => None,
-            };
-            if let Some(why) = why {
-                let span = d.span;
-                diags.push(LigDiagnostic::error(
-                    "LIG-E001",
-                    why.to_string(),
-                    Span::new(span.0, span.1),
-                ));
-            }
-            match &d.kind {
-                DynamicKind::If(i) => {
-                    stack.push((i.then, in_for, item_branch || in_for));
-                    if let Some(el) = i.else_ {
-                        stack.push((el, in_for, item_branch || in_for));
-                    }
-                }
-                DynamicKind::For(fo) => stack.push((fo.body, true, false)),
-                _ => {}
-            }
-        }
-        for &c in &frag.children {
-            stack.push((c, in_for, item_branch));
-        }
-    }
 }
 
 /// The component name of one section: `defineOptions({ name })` or the
@@ -2769,11 +2708,12 @@ impl ComponentLowering<'_> {
                          lists keep the denial (the LIG-E118 discipline)"
                         .to_string()
                 }),
-                DynamicKind::Slot { .. } => (in_list_item && !owner_direct).then(|| {
-                    "slot outlets beyond the composed list item body are not admitted — \
-                         per-item slot assembly covers the body's own outlet (own-tree and \
-                         composed); branch-in-item composition is the follow-up (hoist the \
-                         outlet out of the body)"
+                DynamicKind::Slot { .. } => matches!(surface, ItemSurface::Leg).then(|| {
+                    "slot outlets inside list-item branches of slot content are not \
+                         admitted — per-item slot assembly covers the content body's own \
+                         outlet (own-tree and composed); branch-in-item slot composition on \
+                         content list bodies is the follow-up (hoist the outlet out of the \
+                         branch)"
                         .to_string()
                 }),
                 DynamicKind::Children | DynamicKind::PropPass { .. } => Some(
@@ -3771,7 +3711,16 @@ const items = ref(["a"]);
     /// assembly covers the DIRECT item-body outlet; branch-in-item slot
     /// composition is the follow-up.
     #[test]
-    fn own_tree_item_branches_still_deny_outlets() {
+    fn own_tree_item_branches_admit_outlets() {
+        // The M55 lift (Vue leg): an outlet inside a v-if branch hanging on a
+        // v-for body admits — the slot-outlet follow-up every milestone report
+        // since M10 named (M14: "Outlets inside list-item BRANCHES stay
+        // denied … per-item × per-mount composition is the follow-up";
+        // M52/M53/M54 carried "Branch-in-item slot composition keeps the
+        // sticky `LIG-E001` denial — the slot-outlet follow-up is its own
+        // mechanism"). The `own_tree_contract`'s `(Slot, in_for,
+        // item_branch)` arm lifts: the outlet lowers onto the leg fragment
+        // with its own fallback.
         let src = r#"<script setup lang="ts">
 defineOptions({ name: "Inner" });
 const items = ref(["a"]);
@@ -3784,19 +3733,23 @@ const items = ref(["a"]);
   </ul>
 </template>
 "#;
-        match lower_module(src, "branch_outlet_list.vue") {
-            Ok(_) => panic!("outlet in a list-item branch: expected LIG-E001, got success"),
-            Err(diags) => {
-                assert!(
-                    diags.iter().any(|d| d.code == "LIG-E001"),
-                    "the sticky in-for contract fires: {diags:?}"
-                );
-                assert!(
-                    diags.iter().any(|d| d.message.contains("branch")),
-                    "the branch-in-item reason: {diags:?}"
-                );
-            }
-        }
+        let m = lower_module(src, "branch_outlet_list.vue").unwrap_or_else(|diags| {
+            panic!("outlet in a list-item branch: expected admission, got {diags:?}")
+        });
+        let v = lig_ir::validate::validate(&m);
+        assert!(v.is_empty(), "invariants must hold: {v:?}");
+        assert!(
+            m.fragments
+                .iter()
+                .any(|f| f.dynamics.iter().any(|d| matches!(
+                    &d.kind,
+                    lig_ir::DynamicKind::Slot {
+                        fallback: Some(_),
+                        ..
+                    }
+                ))),
+            "the leg fragment carries the outlet with its fallback"
+        );
     }
 
     /// The M13 own-tree lift (Vue leg): component uses admit inside v-for
