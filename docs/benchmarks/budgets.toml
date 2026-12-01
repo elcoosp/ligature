@@ -495,3 +495,13 @@ name = "codegen_for_event_tredec"
 metric = "time"
 budget = 65000.0
 note = "M46 reference median 11768.24 µs (lig budgets, release, Linux x86_64; the tredec reconcile + apply + key trio and the index-tredec fire fn ride generate_module); ≈5.5× headroom"
+[[budget]]
+name = "codegen_nested_item_fill_ref"
+metric = "time"
+budget = 12000.0
+note = "M51 reference median 1927 µs (codegen/nested-item-fill-ref bench); ≈6.2× headroom"
+
+# M41 (per-item⁸): the octo-list codegen workload — the L8 reconcile
+# called from the hepta replay, the L8 keyed plan on the hepta item
+# fragment's own list table, and the index-oct fire fns ride
+# generate_module.
