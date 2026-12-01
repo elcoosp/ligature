@@ -15,7 +15,7 @@
     <a href="docs/adr/0012-msrv-and-dependency-pins.md"><img src="https://img.shields.io/badge/MSRV-1.97%2B-informational?style=flat-square" alt="MSRV 1.97+"/></a>
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-informational?style=flat-square" alt="License: MIT OR Apache-2.0"/></a>
     <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.4.0-blue?style=flat-square" alt="Version 1.4.0"/></a>
-    <a href="fixtures/README.md"><img src="https://img.shields.io/badge/conformance-59%20fixtures%20%C3%97%202%20legs-informational?style=flat-square" alt="59 conformance fixtures, both frontend legs"/></a>
+    <a href="fixtures/README.md"><img src="https://img.shields.io/badge/conformance-60%20fixtures%20%C3%97%202%20legs-informational?style=flat-square" alt="60 conformance fixtures, both frontend legs"/></a>
   </p>
 </div>
 
@@ -29,7 +29,7 @@
 
 |                                    |                                                                                                                                                                                                      |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 🧬 **Two frontends, one contract** | The same component in Solid TSX and Vue SFC lowers to byte-identical View IR — 59 fixtures × 2 legs, byte-compared against the committed contract on every push.                                     |
+| 🧬 **Two frontends, one contract** | The same component in Solid TSX and Vue SFC lowers to byte-identical View IR — 60 fixtures × 2 legs, byte-compared against the committed contract on every push.                                     |
 | 🚧 **Fail-closed admission**       | Every construct lands in exactly one Deny/Lint/Allow tier — 11 rules, each backed by an allow fixture _and_ a deny/lint fixture, synced 1:1 by CI. A Deny means zero output downstream.              |
 | 📦 **Byte-reproducible codegen**   | `quote!` → `syn::File` → `prettyplease`; the committed counter unit (7,666 B, digest `0x85d06a5c087b3589`) is byte-diffed against fresh generation, and a syn visitor enforces a readability budget. |
 | 🔩 **no_std runtime**              | `#![no_std]` + alloc, `forbid(unsafe_code)`, `Copy` node handles, LIS-stable keyed diffs, a const-scheduled flush — proven on bare-metal targets in CI.                                              |
@@ -41,7 +41,7 @@
 
 | Gate            | What it proves                                                                          | Command               |
 | --------------- | --------------------------------------------------------------------------------------- | --------------------- |
-| Frontend parity | Both legs of all 59 fixtures byte-match the committed IR; a fixture missing a leg fails | `lig fixtures verify` |
+| Frontend parity | Both legs of all 60 fixtures byte-match the committed IR; a fixture missing a leg fails | `lig fixtures verify` |
 | Reproducibility | Committed codegen byte-diffed against a fresh generation + the readability budget       | `lig reproducibility` |
 | Budgets         | Every bench workload under its pinned ceiling (`docs/benchmarks/budgets.toml`)          | `lig budgets`         |
 | no_std          | Bare-metal builds: `thumbv7em-none-eabihf`, `aarch64-unknown-none-softfloat`            | `lig no-std`          |
@@ -292,6 +292,7 @@ conformance units built on the mock host, no `dist/` touched:
 | `branch_fill_whole_style`                            | M35: a whole-style bind in the fill delivered as `FillVal::Str` and applied wholesale (`set_style_str`) |
 | `branch_fill_event`                                  | M40: an event in the fill attached through the record channel and dispatched through the parent's fire fn |
 | `branch_fill_html`                                   | M47: an html bind in the fill delivered as `FillVal::Str` and applied wholesale (`set_html`) |
+| `branch_fill_ref`                                    | M48: a ref in the fill recorded on the fill fragment and pulled into the parent's field (build + prop-pass) |
 | `mem_sink`                                           | the full artifact set emitted into memory                                                     |
 | `watch_sync`                                         | `Session::sync`: a watch tick's added/edited/removed diff                                     |
 | `observed_pass`                                      | M19: per-stage outcomes and wall clocks as events                                             |
@@ -384,13 +385,14 @@ bodies admit: M15 through M47).
 | M45       | Per-item¹² lists (the dodecuply-nested zone lifts)           | [report](docs/m45/REPORT.md) |
 | M46       | Per-item¹³ lists (the tredecuply-nested zone lifts)           | [report](docs/m46/REPORT.md) |
 | M47       | The html lift for branch-fill content (delivered html applied through `set_html`) | [report](docs/m47/REPORT.md) |
+| M48       | The ref lift for branch-fill content (the parent-state channel: the capture mirror + the parent's own pull) | [report](docs/m48/REPORT.md) |
 
 M0–M11 (the frontends, IR, admission, codegen, runtime, slots and branch assembly) are covered
 by the reports below and the [composition table](#what-composes).
 
 ## Learn more
 
-- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m46/`: what each milestone delivered and measured
+- [Milestone reports](docs/m0/REPORT.md) — `docs/m0/` through `docs/m48/`: what each milestone delivered and measured
 - [docs/appendix-a.md](docs/appendix-a.md) — the annotated generated unit every gate pins
 - [Admission rules](docs/admission/rules.md) — the Deny/Lint/Allow table · the [15-doc diagnostic catalog](docs/errors/)
 - [fixtures/README.md](fixtures/README.md) — the conformance contract both frontends must satisfy
@@ -446,6 +448,7 @@ by the reports below and the [composition table](#what-composes).
 | [0059](docs/adr/0059-m45-per-item-dodec-lists.md) | Per-item¹² lists (the dodecuply-nested zone) |
 | [0060](docs/adr/0060-m46-per-item-tredec-lists.md) | Per-item¹³ lists (the tredecuply-nested zone) |
 | [0061](docs/adr/0061-m47-the-html-branch-fill-lift.md) | The html lift for branch-fill content        |
+| [0062](docs/adr/0062-m48-the-ref-branch-fill-lift.md) | The ref lift for branch-fill content         |
 
 **Consumer & sessions**
 
