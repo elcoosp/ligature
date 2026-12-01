@@ -1,0 +1,523 @@
+{
+  "version": 5,
+  "frontend": "solid",
+  "source_files": [
+    {
+      "id": 0,
+      "path": "nested-item-fill-ref.tsx",
+      "hash": 14186110889792351577
+    }
+  ],
+  "strings": {
+    "entries": [
+      "App",
+      "Panel",
+      "alpha",
+      "b",
+      "beta",
+      "body",
+      "branch_0",
+      "em",
+      "fallback",
+      "g",
+      "gamma",
+      "hit",
+      "items_0",
+      "items_1",
+      "length",
+      "main",
+      "mark",
+      "n",
+      "on",
+      "rows",
+      "section",
+      "slotfallback_1",
+      "slotfill_2",
+      "ul"
+    ]
+  },
+  "components": [
+    {
+      "name": 0,
+      "root": 0,
+      "props": []
+    },
+    {
+      "name": 1,
+      "root": 4,
+      "props": []
+    }
+  ],
+  "templates": [
+    {
+      "root": {
+        "Element": {
+          "tag": 3,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            {
+              "Text": {
+                "value": 11
+              }
+            }
+          ]
+        }
+      },
+      "hash": 4915720867173348937
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 23,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 8093602335118227473
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 20,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 11324926734246389272
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 7,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            {
+              "Text": {
+                "value": 8
+              }
+            }
+          ]
+        }
+      },
+      "hash": 11865861262671563854
+    },
+    {
+      "root": "Marker",
+      "hash": 12638226782974257592
+    },
+    {
+      "root": {
+        "Element": {
+          "tag": 15,
+          "static_attrs": [],
+          "style": null,
+          "children": [
+            "Marker"
+          ]
+        }
+      },
+      "hash": 17985143450394995017
+    }
+  ],
+  "fragments": [
+    {
+      "name": 0,
+      "template": 5,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "For": {
+              "source": 0,
+              "item": 9,
+              "index": null,
+              "key": 1,
+              "body": 1
+            }
+          },
+          "expr": 0,
+          "reaction": 0,
+          "span": [
+            395,
+            632
+          ]
+        }
+      ],
+      "children": [
+        1
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 12,
+      "template": 1,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "For": {
+              "source": 2,
+              "item": 17,
+              "index": null,
+              "key": 3,
+              "body": 2
+            }
+          },
+          "expr": 2,
+          "reaction": 1,
+          "span": [
+            482,
+            592
+          ]
+        }
+      ],
+      "children": [
+        2
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 13,
+      "template": 4,
+      "dynamics": [
+        {
+          "anchor": [],
+          "kind": {
+            "Component": {
+              "component": 1,
+              "props": [],
+              "slots": [
+                {
+                  "name": 5,
+                  "fallback": 3
+                }
+              ]
+            }
+          },
+          "expr": 4,
+          "reaction": 2,
+          "span": [
+            534,
+            572
+          ]
+        }
+      ],
+      "children": [
+        3
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 22,
+      "template": 0,
+      "dynamics": [
+        {
+          "anchor": [],
+          "kind": "Ref",
+          "expr": 5,
+          "reaction": 3,
+          "span": [
+            555,
+            559
+          ]
+        }
+      ],
+      "children": [],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 1,
+      "template": 4,
+      "dynamics": [
+        {
+          "anchor": [],
+          "kind": {
+            "If": {
+              "cond": 6,
+              "then": 5,
+              "else_": null
+            }
+          },
+          "expr": 6,
+          "reaction": 4,
+          "span": [
+            116,
+            250
+          ]
+        }
+      ],
+      "children": [
+        5
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 6,
+      "template": 2,
+      "dynamics": [
+        {
+          "anchor": [
+            {
+              "Down": 0
+            }
+          ],
+          "kind": {
+            "Slot": {
+              "name": 5,
+              "fallback": 6
+            }
+          },
+          "expr": 7,
+          "reaction": 5,
+          "span": [
+            159,
+            221
+          ]
+        }
+      ],
+      "children": [
+        6
+      ],
+      "props": [],
+      "returns": []
+    },
+    {
+      "name": 21,
+      "template": 3,
+      "dynamics": [],
+      "children": [],
+      "props": [],
+      "returns": []
+    }
+  ],
+  "exprs": {
+    "exprs": [
+      {
+        "State": 19
+      },
+      {
+        "Field": [
+          {
+            "Local": 9
+          },
+          14
+        ]
+      },
+      {
+        "Local": 9
+      },
+      {
+        "Local": 17
+      },
+      {
+        "Lit": "Null"
+      },
+      {
+        "Local": 16
+      },
+      {
+        "State": 18
+      },
+      {
+        "Lit": "Null"
+      },
+      {
+        "Array": [
+          {
+            "Array": [
+              {
+                "Lit": {
+                  "Str": 2
+                }
+              },
+              {
+                "Lit": {
+                  "Str": 4
+                }
+              }
+            ]
+          },
+          {
+            "Array": [
+              {
+                "Lit": {
+                  "Str": 10
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "Lit": {
+          "Bool": true
+        }
+      }
+    ],
+    "spans": [
+      {
+        "start": 406,
+        "end": 412
+      },
+      {
+        "start": 426,
+        "end": 434
+      },
+      {
+        "start": 493,
+        "end": 494
+      },
+      {
+        "start": 508,
+        "end": 509
+      },
+      {
+        "start": 0,
+        "end": 0
+      },
+      {
+        "start": 555,
+        "end": 559
+      },
+      {
+        "start": 128,
+        "end": 132
+      },
+      {
+        "start": 0,
+        "end": 0
+      },
+      {
+        "start": 334,
+        "end": 364
+      },
+      {
+        "start": 94,
+        "end": 98
+      }
+    ]
+  },
+  "states": [
+    {
+      "name": 19,
+      "owner": 0,
+      "kind": "signal",
+      "ty": {
+        "List": {
+          "List": "Str"
+        }
+      },
+      "init": 8
+    },
+    {
+      "name": 18,
+      "owner": 4,
+      "kind": "signal",
+      "ty": "Bool",
+      "init": 9
+    }
+  ],
+  "reactions": [
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [
+        19
+      ],
+      "writes": [],
+      "body": 0,
+      "owner": 0
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 2,
+      "owner": 1
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 4,
+      "owner": 2
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 5,
+      "owner": 3
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [
+        18
+      ],
+      "writes": [],
+      "body": 6,
+      "owner": 4
+    },
+    {
+      "kind": {
+        "bind": {
+          "dynamic": 0
+        }
+      },
+      "reads": [],
+      "writes": [],
+      "body": 7,
+      "owner": 5
+    }
+  ],
+  "styles": [],
+  "shapes": {
+    "shapes": []
+  },
+  "pure_fns": [],
+  "imports": [],
+  "lints": [],
+  "spans": {
+    "entries": []
+  }
+}
