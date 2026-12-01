@@ -358,7 +358,8 @@ fn samples_for(name: &str) -> usize {
         | "codegen_nested_item_fill_ref"
         | "codegen_item_branch_component"
         | "codegen_item_branch_fill_ref"
-        | "codegen_item_branch_fill_ref_composed" => 40,
+        | "codegen_item_branch_fill_ref_composed"
+        | "codegen_item_branch_slot" => 40,
         "runtime_instantiate"
         | "runtime_update_mask"
         | "runtime_mount_lifecycle"
@@ -1061,6 +1062,18 @@ fn measure(name: &str, root: &Path) -> f64 {
             })
         }
 
+        "codegen_item_branch_slot" => {
+            let src = std::fs::read_to_string(
+                root.join("fixtures/conformance/item-branch-slot/input.solid.tsx"),
+            )
+            .expect("read fixture");
+            let m = lig_parse_solid::lower_module(&src, "item-branch-slot.tsx").expect("lower");
+            median_us(samples_for(name), || {
+                let u = lig_codegen::generate_module(&m).expect("codegen");
+                black_box(u);
+            })
+        }
+
         "codegen_branch_fill_reactive" => {
             let src = branch_fill_reactive_source(root);
             let m = lig_parse_solid::lower_module(&src, "branch-fill-reactive.tsx").expect("lower");
@@ -1310,6 +1323,7 @@ const REGISTRY: &[&str] = &[
     "codegen_item_branch_component",
     "codegen_item_branch_fill_ref",
     "codegen_item_branch_fill_ref_composed",
+    "codegen_item_branch_slot",
     "session_compile_counter",
     "session_observe",
     "session_emit_mem",
