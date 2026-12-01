@@ -1561,10 +1561,8 @@ fn generate_component_pieces(
                                     });
                                 } else {
                                     leg_disposes[li].push(quote! {
-                                        for inst in self.#field.drain(..) {
-                                            if let Some(c) = inst {
-                                                c.frag.teardown(h);
-                                            }
+                                        for c in self.#field.drain(..).flatten() {
+                                            c.frag.teardown(h);
                                         }
                                     });
                                 }
@@ -2152,6 +2150,21 @@ fn generate_component_pieces(
                                     quote! { &mut self.#field }
                                 })
                                 .collect();
+                            // ADR-0068 (M54): the branch-in-item leg's fill-ref
+                            // receiver rides the composed call too — the per-item
+                            // × per-mount ref store threads as a `&mut self.#fname`
+                            // arg (the run arm owns `self`; the composed reconcile
+                            // receives it as a `&mut Vec` param, the apply arg
+                            // reborrow `&mut *#fname` coercing to the shared
+                            // `apply_item_f`'s slice param).
+                            let leg_refs = ItemRefPull::for_item_branch_leg(&bfill_refs, &leg_uses);
+                            let legref_call_args: Vec<proc_macro2::TokenStream> = leg_refs
+                                .iter()
+                                .map(|r| {
+                                    let fname = &r.fname;
+                                    quote! { &mut self.#fname }
+                                })
+                                .collect();
                             let inst_args: Vec<proc_macro2::TokenStream> = body_uses
                                 .iter()
                                 .map(|u| {
@@ -2212,7 +2225,7 @@ fn generate_component_pieces(
                                 }
                             }
                             let call = quote! {
-                                Self::#method(h, #recv, #slot, items, #(#read_args,)* #(#inst_args,)* #(#ref_call_args,)* #(#legs_call_args,)* #(#nested_inst_args,)* #(#nested_ref_args,)* #(#legstore_call_args,)*);
+                                Self::#method(h, #recv, #slot, items, #(#read_args,)* #(#inst_args,)* #(#ref_call_args,)* #(#legs_call_args,)* #(#nested_inst_args,)* #(#nested_ref_args,)* #(#legstore_call_args,)* #(#legref_call_args,)*);
                             };
                             let scoped = ctx_scope(&ctx, call);
                             run_arms.push(quote! {
@@ -2233,7 +2246,7 @@ fn generate_component_pieces(
                                 &ItemRefPull::for_body(&bfill_refs, for_ir.body),
                                 &nested_families,
                                 &leg_uses,
-                                &ItemRefPull::for_item_branch_leg(&bfill_refs, &leg_uses),
+                                &leg_refs,
                             )?);
                         }
                         if for_ir.key.is_some() {
@@ -6761,35 +6774,32 @@ fn emit_list_method_composed(
     leg_uses: &[LegUse],
     leg_refs: &[ItemRefPull],
 ) -> Result<Vec<proc_macro2::TokenStream>, CodegenError> {
-    // ADR-0067 (M53): the branch-in-item leg's fill-ref receiver rides the
-    // DIRECT item replay's branch arm (the `branch_use_build`/`replay`
-    // helpers the direct `emit_item_method` emits). A COMPOSED list body's
-    // reconcile owns its own apply fn (the receiver-parameterized shape), so
-    // the leg-use fill-ref pull's moment is the composed apply's flip arm —
-    // a follow-up of its own (no committed composed fixture carries a
-    // branch-in-item leg fill ref, so the gate stays green); deny the shape
-    // outright here rather than silently mirroring an undelivered ref.
-    if !leg_refs.is_empty() {
-        return Err(CodegenError::Unsupported(
-            "a ref inside a branch-in-item leg's branch-fill on a COMPOSED list body \
-             keeps the precise denial in v1 (the per-item × per-mount fill-ref receiver \
-             rides the DIRECT item replay's branch arm — ADR-0067, M53; the composed \
-             reconcile's own apply fn wires the pull in a follow-up) — restructure the \
-             use onto a direct list body, or await the composed receiver",
-        ));
-    }
+    // ADR-0068 (M54): the branch-in-item leg's fill-ref receiver now rides
+    // the COMPOSED reconcile too. The receiver's pull lands in the shared
+    // `apply_item_f{body}` (emitted once by `emit_item_method` for BOTH the
+    // direct and composed reconciles — the `branch_use_build` pull at the
+    // flip and the `branch_use_replay` re-pull per pass), so the composed
+    // reconcile only threads the per-item × per-mount ref store through its
+    // plan-arm mirrors (insert slots `None`, move repositions, remove drops)
+    // and its apply args — the very plumbing ADR-0067 emitted for parity
+    // while the guard below still denied the shape. ADR-0067 §4 named this
+    // as "a follow-up of its own" ("the composed reconcile's own apply fn
+    // wires the pull in a follow-up"); M54 is that follow-up — the pull's
+    // moment stays the flip (the shared `apply_item_f`'s build arm), reached
+    // through the composed reconcile's receiver-parameterized apply call.
     // ADR-0067 (M53): the branch-in-item leg ref mirrors + apply args —
-    // empty here (the guard above denied any composed branch-in-item leg
-    // fill ref), emitted for parity with the direct reconcile so the shared
-    // apply fn's signature and the plan-arm splices stay uniform across both
-    // reconciles (the tokens are never instantiated while the vec stays
-    // empty, so the composed associated fn's `recv`-parameter shape is
-    // untouched).
+    // live for the composed reconcile since ADR-0068 (the guard that denied
+    // any composed branch-in-item leg fill ref is lifted), emitted for
+    // parity with the direct reconcile so the shared apply fn's signature
+    // and the plan-arm splices stay uniform across both reconciles (the
+    // tokens mirror the per-item × per-mount ref store the way the M52
+    // instance-store mirrors do, and the composed associated fn's
+    // `recv`-parameter shape threads them as `&mut Vec` params).
     let legref_insert_mirrors: Vec<proc_macro2::TokenStream> = leg_refs
         .iter()
         .map(|r| {
             let fname = &r.fname;
-            quote! { self.#fname.insert(index, ::core::option::Option::None); }
+            quote! { #fname.insert(index, ::core::option::Option::None); }
         })
         .collect();
     let legref_move_mirrors: Vec<proc_macro2::TokenStream> = leg_refs
@@ -6797,8 +6807,8 @@ fn emit_list_method_composed(
         .map(|r| {
             let fname = &r.fname;
             quote! {
-                let r = self.#fname.remove(from);
-                self.#fname.insert(to, r);
+                let r = #fname.remove(from);
+                #fname.insert(to, r);
             }
         })
         .collect();
@@ -6806,28 +6816,49 @@ fn emit_list_method_composed(
         .iter()
         .map(|r| {
             let fname = &r.fname;
-            quote! { self.#fname.remove(index); }
+            quote! { #fname.remove(index); }
         })
         .collect();
     let legref_unkeyed_insert_mirrors: Vec<proc_macro2::TokenStream> = leg_refs
         .iter()
         .map(|r| {
             let fname = &r.fname;
-            quote! { self.#fname.insert(i, ::core::option::Option::None); }
+            quote! { #fname.insert(i, ::core::option::Option::None); }
         })
         .collect();
     let legref_unkeyed_remove_mirrors: Vec<proc_macro2::TokenStream> = leg_refs
         .iter()
         .map(|r| {
             let fname = &r.fname;
-            quote! { self.#fname.remove(i); }
+            quote! { #fname.remove(i); }
         })
         .collect();
+    // ADR-0068 (M54): the composed reconcile threads the per-item × per-mount
+    // ref store as a `&mut Vec` param (the receiver-parameterized associated
+    // fn takes no `self`), so the apply arg reborrow `&mut *#fname` lands a
+    // `&mut Vec<Option<NodeId>>` that deref-coerces to the shared
+    // `apply_item_f`'s `&mut [Option<NodeId>]` slice param — the same shape
+    // the direct reconcile's `&mut self.#fname` produces.
     let legref_args: Vec<proc_macro2::TokenStream> = leg_refs
         .iter()
         .map(|r| {
             let fname = &r.fname;
-            quote! { &mut self.#fname }
+            quote! { &mut *#fname }
+        })
+        .collect();
+    // ADR-0068 (M54): the composed reconcile receives the per-item × per-mount
+    // ref store as a `&mut Vec` param per leg-use ref site (the mirrors above
+    // call `Vec::remove`/`Vec::insert` on it — the keyed plan's no-pull
+    // mirrors, the same `&mut Vec` shape the body ref params ride).
+    let legref_params: Vec<proc_macro2::TokenStream> = leg_refs
+        .iter()
+        .map(|r| {
+            let fname = &r.fname;
+            quote! {
+                #fname: &mut ::alloc::vec::Vec<
+                    ::core::option::Option<::lig_runtime::NodeId>,
+                >
+            }
         })
         .collect();
     let item_ty_lit: syn::Type = syn::parse_str(&ty_name(item_ty)).expect("valid item type");
@@ -6926,6 +6957,18 @@ fn emit_list_method_composed(
     // M52: the branch-in-item leg stores ride the composed call as `&mut`
     // params and mirror the keyed plan ops WITHOUT building (the flip owns
     // the build): insert slots `None`, remove tears down, move repositions.
+    // ADR-0068 (M54): the composed reconcile mirrors the leg instance store
+    // in its keyed plan ops (insert `None`, remove tears down, move
+    // repositions — the M52 discipline), so the param rides as a `&mut Vec`
+    // (the mirrors call `Vec::remove`/`Vec::insert`); the apply arg reborrow
+    // `&mut *#field` deref-coerces that `&mut Vec` to the shared
+    // `apply_item_f`'s `&mut [Option<Child>]` slice param (the same shape the
+    // direct reconcile's `&mut self.#field` produces). Before ADR-0068 the
+    // param was a `&mut [T]` slice, which left the mirrors' `Vec::remove`/
+    // `Vec::insert` calls uncompilable — the M52 "direct AND composed" claim
+    // was scaffolded but never fixture-exercised (no composed body carried a
+    // branch-in-item leg use); the composed leg-fill-ref receiver is the
+    // first shape to compile it.
     let legstore_params: Vec<proc_macro2::TokenStream> = leg_uses
         .iter()
         .map(|u| {
@@ -6936,7 +6979,7 @@ fn emit_list_method_composed(
             let child_name = sanitize(module.strings.get(decl.name));
             let child_ty = syn::Ident::new(&child_name, Span::call_site());
             quote! {
-                #field: &mut [::core::option::Option<#child_ty>]
+                #field: &mut ::alloc::vec::Vec<::core::option::Option<#child_ty>>
             }
         })
         .collect();
@@ -6990,7 +7033,10 @@ fn emit_list_method_composed(
         .iter()
         .map(|u| {
             let field = syn::Ident::new(&u.field, Span::call_site());
-            quote! { &mut #field }
+            // ADR-0068 (M54): reborrow the `&mut Vec` param as `&mut Vec`,
+            // which deref-coerces to the shared `apply_item_f`'s `&mut [T]`
+            // slice param (mirroring the direct reconcile's `&mut self.#field`).
+            quote! { &mut *#field }
         })
         .collect();
     let reads = collect_body_reads(module, for_ir.body);
@@ -7282,6 +7328,7 @@ fn emit_list_method_composed(
                 #(#nested_store_params,)*
                 #(#nested_ref_params,)*
                 #(#legstore_params,)*
+                #(#legref_params,)*
             ) {
                 let old_len = recv.list_len(slot);
                 let mut old_keys: ::alloc::vec::Vec<u64> = ::alloc::vec::Vec::with_capacity(old_len);
@@ -7353,6 +7400,7 @@ fn emit_list_method_composed(
                 #(#nested_store_params,)*
                 #(#nested_ref_params,)*
                 #(#legstore_params,)*
+                #(#legref_params,)*
             ) {
                 let old = recv.list_len(slot);
                 let common = old.min(items.len());
