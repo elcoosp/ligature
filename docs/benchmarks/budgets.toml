@@ -430,6 +430,11 @@ name = "codegen_branch_leg_fill_ref"
 metric = "time"
 budget = 7000.0
 note = "M49 reference median 1303.71 µs (lig budgets, release, Linux x86_64; the mounting arm's guarded pull and the delivery arm's re-pull ride generate_module); ≈5.4× headroom"
+[[budget]]
+name = "codegen_item_fill_ref"
+metric = "time"
+budget = 7500.0
+note = "M50 reference median 1446.62 µs (lig budgets, release, Linux x86_64; the M13 store's ref mirrors ride the reconcile and the replay's re-pull); ≈5.2× headroom"
 
 # M41 (per-item⁸): the octo-list codegen workload — the L8 reconcile
 # called from the hepta replay, the L8 keyed plan on the hepta item
