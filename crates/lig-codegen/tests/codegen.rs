@@ -1113,12 +1113,68 @@ export function Panel({ flag }) {
 }
 
 #[test]
-fn ref_on_a_per_mount_use_branch_fill_stays_denied() {
-    // The boundary that does NOT move (ADR-0062): a use on a branch leg
-    // (per-item/per-mount) may not exist at the parent's build, and the
-    // pull walk has no receiver for an `Option` instance — the parent-state
-    // channel wires the single-use shape and keeps this one precise denial
-    // (fail-closed — the M2 rule).
+fn branch_leg_use_branch_fill_ref_compiles_and_pulls_per_mount() {
+    // The plan's acceptance (the M48 report's carried bullet, the branch-leg
+    // half, quoted): "Refs on per-mount uses' branch-fills keep the precise
+    // denial (the pull walk has no receiver for an `Option`/item-slot
+    // instance; a real per-item parent-state protocol stays unstarted)."
+    // The `Option` receiver lands: the use sits on a branch leg (per-mount
+    // identity, M10/M18) and its branch-outlet fill carries `ref={mark}` —
+    // the parent-state channel's pull rides the MOUNTING ARM's leg walk,
+    // guarded on the instance field (the M25 capture discipline: the pull
+    // runs after the child's build, whose build-time branch mount already
+    // ran the registered callback), and the delivery arm re-pulls after each
+    // flush. The callback stays state-free (ADR-0024 §4); the mirror dies
+    // with the fill (ADR-0062). The per-item shapes keep their own precise
+    // denial (`ref_on_a_per_item_use_branch_fill_stays_denied`).
+    let src = r#"import { Show } from "solid-js";
+export function App() {
+  let mark;
+  const [on, setOn] = createSignal(true);
+  return (
+    <Show when={on()}>
+      <Panel flag={on()} header={<b ref={mark}>hit</b>} />
+    </Show>
+  );
+}
+
+export function Panel({ flag }) {
+  return (
+    <Show when={flag()}>
+      <Slot name="header"><em>fallback</em></Slot>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_ref_branchleg.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    assert!(
+        text.contains(".capture_ref("),
+        "the callback records the mounted hole on the fill fragment: {text}"
+    );
+    assert!(
+        text.contains("pub ref_mark:"),
+        "the parent declares the ref field the mounting arm's pull writes: {text}"
+    );
+    assert!(
+        text.contains(".captured_ref("),
+        "the parent pulls the capture through the child's fill container: {text}"
+    );
+    assert!(
+        text.contains("if let Some(inst) = self.panel.as_ref()"),
+        "the mounting arm's pull guards on the per-mount instance field: {text}"
+    );
+}
+
+#[test]
+fn ref_on_a_per_item_use_branch_fill_stays_denied() {
+    // The boundary that does NOT move (ADR-0063): a use on a list body (and
+    // any per-item shape — a branch-in-item leg included) mounts per item;
+    // the per-item instances a single-field pull cannot address need the
+    // per-item parent-state protocol, which stays unstarted (the M13 store
+    // holds no ref contract). The branch-leg shape now compiles through the
+    // mounting arm's leg walk
+    // (`branch_leg_use_branch_fill_ref_compiles_and_pulls_per_mount`).
     let src = r#"import { Show, For } from "solid-js";
 export function App() {
   let box;
@@ -1143,15 +1199,13 @@ export function Panel({ flag }) {
   );
 }
 "#;
-    let module = lig_parse_solid::lower_module(src, "branchfill_ref_permount.tsx").expect("lower");
+    let module = lig_parse_solid::lower_module(src, "branchfill_ref_peritem.tsx").expect("lower");
     let err = lig_codegen::generate_module(&module)
-        .expect_err("a ref on a per-mount use's branch-fill keeps the precise denial");
+        .expect_err("a ref on a per-item use's branch-fill keeps the precise denial");
     assert!(
-        err.to_string().contains(
-            "a ref inside a per-mount (branch or list-item) use's branch-fill \
-             keeps the precise denial"
-        ),
-        "the precise reason names the per-mount boundary: {err}"
+        err.to_string()
+            .contains("a ref inside a per-item use's branch-fill keeps the precise denial"),
+        "the precise reason names the per-item boundary: {err}"
     );
 }
 
