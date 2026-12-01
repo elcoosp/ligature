@@ -568,6 +568,22 @@ fn bench_codegen_item_branch_component(c: &mut Criterion) {
     });
 }
 
+/// Lower the branch-in-item leg fill-ref fixture once (M53: a ref in a leg
+/// use's branch-fill pulled per item × per mount through the item replay's
+/// branch arm — the per-use ref store, the keyed plan's mirrors, and the
+/// flip/replay pulls ride `generate_module`), then time repeated codegen.
+fn bench_codegen_item_branch_fill_ref(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/item-branch-fill-ref/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "item-branch-fill-ref.tsx").expect("fixture lowers");
+    c.bench_function("codegen/item-branch-fill-ref", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("item-branch-fill-ref codegens");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_codegen,
@@ -607,6 +623,7 @@ criterion_group!(
     bench_codegen_branch_leg_fill_ref,
     bench_codegen_item_fill_ref,
     bench_codegen_nested_item_fill_ref,
-    bench_codegen_item_branch_component
+    bench_codegen_item_branch_component,
+    bench_codegen_item_branch_fill_ref
 );
 criterion_main!(benches);
