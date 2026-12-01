@@ -767,33 +767,43 @@ fn generate_component_pieces(
     // inside a branch-mount fill subtree, pre-collected per use site —
     // (use index, ref field name, capture slot, the parent's read expression
     // to the fill container, the ref's owner fragment, the hole index,
-    // whether the use mounts per branch). The reaction walk routes these
-    // into the parent-state channel (the capture mirror + the pull) instead
-    // of the build-body capture; the build body pulls once after the child
-    // built, and the prop-pass arm re-pulls after each delivery's flush.
-    // ADR-0063 splits the per-mount family: a use on a branch leg outside
-    // any list body rides the mounting arm's leg walk (its `Option` receiver)
-    // and the delivery arm's guarded re-pull; the per-item shapes — a list
-    // body, a branch-in-item leg, a deeper item subtree — keep the precise
-    // denial (the per-item parent-state protocol stays unstarted).
+    // whether the use mounts per branch / per item). The reaction walk
+    // routes these into the parent-state channel (the capture mirror + the
+    // pull) instead of the build-body capture; the build body pulls once
+    // after the child built, and the prop-pass arm re-pulls after each
+    // delivery's flush. ADR-0063 splits the per-mount family: a use on a
+    // branch leg outside any list body rides the mounting arm's leg walk
+    // (its `Option` receiver) and the delivery arm's guarded re-pull.
+    // ADR-0064 splits the per-item family: the DIRECT list-body use (the
+    // M13 store) rides the item-slot receiver — the reconcile's insert arm
+    // pulls through the fresh instance and the replay re-pulls per item —
+    // while the deeper per-item shapes (a branch-in-item leg — whose
+    // component uses the frontends deny outright — and a nested list's
+    // body, whose reconcile rides the item replay with no component store
+    // to mirror) keep the precise denial.
     let mut bfill_refs: Vec<BFillRef> = Vec::new();
-    // ADR-0063 (the branch-leg receiver): the per-MOUNT half of the ref
-    // protocol lifts — a use on a branch leg OUTSIDE any list body mounts
-    // through the parent's own mounting arm (the leg walk builds the
-    // instance), so the pull has its `Option` receiver there, and the
-    // delivery arm re-pulls after each flush. The per-ITEM shapes stay
-    // denied: a use on a list body — or inside one (a branch-in-item leg, a
-    // deeper item subtree) — mounts per item, and the per-item instances a
-    // single-field pull cannot address need the per-item parent-state
-    // protocol (unstarted; the M13 store holds no ref contract).
     let under_for = for_subtree_ids(module);
     for (ui, u) in component_uses.iter().enumerate() {
-        // Per-mount in the broad sense: the use sits on a branch leg OR on a
-        // list body (the per-item instance store). ADR-0063 splits the two:
-        // the branch-leg shape rides the mounting arm's leg walk (the
-        // `Option` receiver the M18/M25 guards already spell); the per-item
-        // shapes keep the precise denial below.
-        let per_mount = owner_on_branch(module, u.owner) && !under_for.contains(&u.owner.get());
+        // Per-item in the ADR-0064 sense: the use's owner sits inside some
+        // For body's subtree. The split: a use whose owner IS the For body
+        // of a list this component reconciles itself (the For's own host
+        // fragment outside every For subtree — the M13 store's shape, plain
+        // or composed) rides the item-slot receiver; the deeper shapes keep
+        // the precise denial below.
+        let per_item = under_for.contains(&u.owner.get());
+        // Per-mount in the ADR-0063 sense: the use sits on a branch leg
+        // outside any list body (the `Option` instance field the mounting
+        // arm's leg walk addresses).
+        let per_mount = owner_on_branch(module, u.owner) && !per_item;
+        // The item-slot receiver's family guard: the owner must be a For
+        // body whose HOST fragment (the fragment carrying the For dynamic)
+        // sits outside every For subtree — the direct/composed list-body
+        // shape the M13/M8 reconciles own. A nested list's body (its host
+        // is another For's body) reconciles through the item replay, which
+        // has no component store to mirror.
+        let item_slot = per_item
+            && owner_is_list_body(module, &frags, u.owner)
+            && for_body_host_is_self_reconciled(module, u.owner, &under_for);
         let Some(child_root) = module.component_root(ComponentId::new(u.comp_idx as u32)) else {
             continue;
         };
@@ -807,16 +817,32 @@ fn generate_component_pieces(
                         "ref must be a local binding in v1",
                     ));
                 };
-                if under_for.contains(&u.owner.get()) {
+                if per_item && !item_slot {
                     return Err(CodegenError::Unsupported(
-                        "a ref inside a per-item use's branch-fill keeps the precise denial \
-                         in v1 (a list-body use, a branch-in-item leg or a deeper item subtree \
-                         mounts per item, and the per-item instances a single-field pull \
-                         cannot address need the per-item parent-state protocol, unstarted) \
-                         — the single-instance branch-leg shape rides the mounting arm's \
-                         leg walk (ADR-0063)",
+                        "a ref inside a deeper item subtree's (or a branch-in-item leg's) \
+                         branch-fill keeps the precise denial in v1 (a nested list's body \
+                         mounts per item × per item through the item replay — no component \
+                         store exists there to mirror — and a branch-in-item leg's component \
+                         uses are denied at the frontends) — the direct list-body shape \
+                         rides the item-slot receiver (ADR-0064)",
                     ));
                 }
+                // The per-item ref field keys per use site (the M13 store it
+                // mirrors is per use): `ref_{name}_f{owner}_d{dyn}` — the
+                // `legs_f{body}_d{di}` identity discipline. The direct and
+                // branch-leg shapes keep the shared `ref_{name}` field (two
+                // use sites filling with the same local share one field —
+                // the last pull wins).
+                let fname = if per_item {
+                    format!(
+                        "ref_{}_f{}_d{}",
+                        sanitize(module.strings.get(*name)),
+                        u.owner.get(),
+                        u.dyn_idx
+                    )
+                } else {
+                    format!("ref_{}", sanitize(module.strings.get(*name)))
+                };
                 let Some(path) =
                     branch_fill_path_slots(module, child_root, outlet.owner, outlet.dyn_idx)
                 else {
@@ -828,10 +854,7 @@ fn generate_component_pieces(
                 };
                 bfill_refs.push(BFillRef {
                     use_idx: ui,
-                    fname: syn::Ident::new(
-                        &format!("ref_{}", sanitize(module.strings.get(*name))),
-                        Span::call_site(),
-                    ),
+                    fname: syn::Ident::new(&fname, Span::call_site()),
                     slot: ri,
                     child_field: u.field.clone(),
                     path,
@@ -839,6 +862,7 @@ fn generate_component_pieces(
                     owner,
                     hole,
                     per_mount,
+                    per_item,
                     use_owner: u.owner,
                     use_dyn_idx: u.dyn_idx as usize,
                 });
@@ -1974,7 +1998,13 @@ fn generate_component_pieces(
                             let body_uses =
                                 body_component_uses(module, for_ir, &component_field_map);
                             list_methods.extend(emit_list_method(
-                                module, for_ir, &item_ty, body_info, &prefix, &body_uses,
+                                module,
+                                for_ir,
+                                &item_ty,
+                                body_info,
+                                &prefix,
+                                &body_uses,
+                                &ItemRefPull::for_body(&bfill_refs, for_ir.body),
                             )?);
                         } else {
                             // Composed list (M8 — branch-in-content and
@@ -2050,8 +2080,18 @@ fn generate_component_pieces(
                                         .collect::<Vec<_>>()
                                 })
                                 .unwrap_or_default();
+                            // ADR-0064: the per-item ref fields ride the call
+                            // with the instance stores and the leg trackers.
+                            let ref_call_args: Vec<proc_macro2::TokenStream> =
+                                ItemRefPull::for_body(&bfill_refs, for_ir.body)
+                                    .iter()
+                                    .map(|r| {
+                                        let fname = &r.fname;
+                                        quote! { &mut self.#fname }
+                                    })
+                                    .collect();
                             let call = quote! {
-                                Self::#method(h, #recv, #slot, items, #(#read_args,)* #(#inst_args,)* #(#legs_call_args,)*);
+                                Self::#method(h, #recv, #slot, items, #(#read_args,)* #(#inst_args,)* #(#ref_call_args,)* #(#legs_call_args,)*);
                             };
                             let scoped = ctx_scope(&ctx, call);
                             run_arms.push(quote! {
@@ -2063,7 +2103,13 @@ fn generate_component_pieces(
                                 }
                             });
                             list_methods.extend(emit_list_method_composed(
-                                module, for_ir, &item_ty, body_info, &prefix, &body_uses,
+                                module,
+                                for_ir,
+                                &item_ty,
+                                body_info,
+                                &prefix,
+                                &body_uses,
+                                &ItemRefPull::for_body(&bfill_refs, for_ir.body),
                             )?);
                         }
                         if for_ir.key.is_some() {
@@ -2241,7 +2287,7 @@ fn generate_component_pieces(
                             arm_ref_pulls.extend(
                                 bfill_refs
                                     .iter()
-                                    .filter(|b| b.use_idx == use_idx && !b.per_mount)
+                                    .filter(|b| b.use_idx == use_idx && !b.per_mount && !b.per_item)
                                     .filter(|b| seen_pulls.insert(b.fname.to_string()))
                                     .map(|b| {
                                         let read = branch_fill_read_expr(
@@ -3065,7 +3111,11 @@ fn generate_component_pieces(
     // ref local share one field (the last pull wins — the direct path's own
     // two-refs-one-local discipline). ADR-0063: the branch-leg shape's
     // fields land the same way — the mounting arm's leg walk writes them per
-    // mount, the delivery arm re-pulls per flush.
+    // mount, the delivery arm re-pulls per flush. ADR-0064: the item-slot
+    // receiver's fields are a `Vec<Option<NodeId>>` PER USE SITE (the M13
+    // store's ref contract — the reconcile's mirrors keep it in lockstep
+    // with the instance store), keyed `ref_{name}_f{owner}_d{dyn}`; the
+    // store starts empty (items mount on the first reconcile).
     {
         let mut seen_bfill_fields: HashSet<String> = HashSet::new();
         for b in &bfill_refs {
@@ -3073,8 +3123,17 @@ fn generate_component_pieces(
                 continue;
             }
             let fname = &b.fname;
-            struct_fields.push(quote! { pub #fname: ::lig_runtime::NodeId });
-            init_fields.push(quote! { #fname: ::lig_runtime::NodeId(u32::MAX) });
+            if b.per_item {
+                struct_fields.push(quote! {
+                    pub #fname: ::alloc::vec::Vec<
+                        ::core::option::Option<::lig_runtime::NodeId>,
+                    >
+                });
+                init_fields.push(quote! { #fname: ::alloc::vec::Vec::new() });
+            } else {
+                struct_fields.push(quote! { pub #fname: ::lig_runtime::NodeId });
+                init_fields.push(quote! { #fname: ::lig_runtime::NodeId(u32::MAX) });
+            }
         }
     }
 
@@ -3158,7 +3217,7 @@ fn generate_component_pieces(
         let mut seen: HashSet<String> = HashSet::new();
         bfill_refs
             .iter()
-            .filter(|b| !b.per_mount)
+            .filter(|b| !b.per_mount && !b.per_item)
             .filter(|b| seen.insert(b.fname.to_string()))
             .map(|b| {
                 let root = quote!(s);
@@ -3458,7 +3517,8 @@ fn fill_field_name(outlet: &BranchOutlet) -> String {
 struct BFillRef {
     /// The use-site index into `component_uses`.
     use_idx: usize,
-    /// The ref field ident (`ref_{name}`).
+    /// The ref field ident (`ref_{name}`; the per-item receiver keys per
+    /// use site — `ref_{name}_f{owner}_d{dyn}`, ADR-0064).
     fname: syn::Ident,
     /// The capture slot (the walk-derived channel key; the callback records
     /// and the pull resolves through the same number).
@@ -3474,11 +3534,17 @@ struct BFillRef {
     /// The ref's hole index (the reaction-walk key).
     hole: usize,
     /// Whether the use mounts per branch — the `Option`-instance receiver
-    /// the mounting arm's leg walk and the delivery arm address (ADR-0063;
-    /// per-ITEM shapes keep their own denial, raised in the pre-collect).
+    /// the mounting arm's leg walk and the delivery arm address (ADR-0063).
     per_mount: bool,
+    /// Whether the use mounts per item — the item-slot receiver the M13
+    /// store's reconcile mirrors address (ADR-0064): the per-item ref
+    /// fields (a `Vec` per use site) ride the insert/move/remove arms and
+    /// the replay's re-pull. Mutually exclusive with `per_mount` (an
+    /// item-subtree owner is never a branch-leg owner outside the subtree).
+    per_item: bool,
     /// The use site's owner fragment — the leg the mounting arm's leg walk
-    /// meets the use on (the pull-matching key, ADR-0063).
+    /// meets the use on (the pull-matching key, ADR-0063), and the For body
+    /// the item-slot receiver's reconcile keys on (ADR-0064).
     use_owner: FragmentId,
     /// The use site's dynamic index on its owner fragment (the other
     /// pull-matching key).
@@ -3804,6 +3870,120 @@ fn fill_ref_pull_stmt(
             #read.and_then(|f| f.captured_ref(#capture_slot))
         {
             #recv.#fname = n;
+        }
+    }
+}
+
+/// One item-slot ref pull of a For body's use sites (ADR-0064): the
+/// per-item ref field the reconcile's mirrors write, keyed to the use's M13
+/// instance store (`field`), with the read-walk pieces (capture slot,
+/// branch-slot path, outlet slot) the pull renders per live item — the
+/// item-slot receiver of the parent-state channel.
+struct ItemRefPull {
+    /// The use's M13 instance-store field (`self.<field>` / the composed
+    /// reconcile's `&mut Vec<Option<Child>>` param) the pull reads through.
+    field: String,
+    /// The per-item ref field ident (`ref_{name}_f{owner}_d{dyn}`).
+    fname: syn::Ident,
+    /// The walk-derived capture slot.
+    slot: usize,
+    /// The branch-slot path from the child's root to the outlet's owner If.
+    path: Vec<usize>,
+    /// The outlet's fill slot on the branch.
+    outlet_slot: usize,
+}
+
+impl ItemRefPull {
+    /// The item-slot ref fields of one For body's uses, deduped per field
+    /// name (the first capture slot wins — the direct path's own
+    /// two-refs-one-local discipline), in pre-collect order.
+    fn for_body(bfill_refs: &[BFillRef], body: FragmentId) -> Vec<ItemRefPull> {
+        let mut seen: HashSet<String> = HashSet::new();
+        bfill_refs
+            .iter()
+            .filter(|b| b.per_item && b.use_owner == body)
+            .filter(|b| seen.insert(b.fname.to_string()))
+            .map(|b| ItemRefPull {
+                field: b.child_field.clone(),
+                fname: b.fname.clone(),
+                slot: b.slot,
+                path: b.path.clone(),
+                outlet_slot: b.outlet_slot,
+            })
+            .collect()
+    }
+
+    /// The insert arm's pull: size the field's slot (the `None` the guard
+    /// keeps when the outlet is unfilled), then pull through the fresh
+    /// instance's fill container — the build's branch mount already ran the
+    /// registered callback, so the mirror is recorded. `store` is the
+    /// instance-store expression (`self.<field>` in the owner's own
+    /// reconcile, the bare param in the composed one); `refs` the per-item
+    /// ref field expression (`self.<fname>` / the bare param).
+    fn insert_mirror(
+        &self,
+        store: &proc_macro2::TokenStream,
+        refs: &proc_macro2::TokenStream,
+        idx: &proc_macro2::TokenStream,
+    ) -> proc_macro2::TokenStream {
+        let read = branch_fill_read_expr_from(&quote!(inst.frag), &self.path, self.outlet_slot);
+        let slot = self.slot;
+        quote! {
+            #refs.insert(#idx, ::core::option::Option::None);
+            if let ::core::option::Option::Some(inst) = #store[#idx].as_ref() {
+                if let ::core::option::Option::Some(n) =
+                    #read.and_then(|f| f.captured_ref(#slot))
+                {
+                    #refs[#idx] = ::core::option::Option::Some(n);
+                }
+            }
+        }
+    }
+
+    /// The move arm's mirror: the capture rides the instance's own fragment
+    /// (LIS-stable moves reposition the same instance, M13), so the ref
+    /// entry repositions with it.
+    fn move_mirror(
+        refs: &proc_macro2::TokenStream,
+        from: &proc_macro2::TokenStream,
+        to: &proc_macro2::TokenStream,
+    ) -> proc_macro2::TokenStream {
+        quote! {
+            let r = #refs.remove(#from);
+            #refs.insert(#to, r);
+        }
+    }
+
+    /// The remove arm's mirror: the entry drops with the item (the
+    /// teardown destroyed the node it named).
+    fn remove_mirror(
+        refs: &proc_macro2::TokenStream,
+        idx: &proc_macro2::TokenStream,
+    ) -> proc_macro2::TokenStream {
+        quote! { #refs.remove(#idx); }
+    }
+
+    /// The replay's re-pull arm: the per-item delivery moment — after the
+    /// children fn flushed the child (a child-driven branch cycle
+    /// re-recorded the capture on the fresh skeleton), the parent's own
+    /// pull lands the fresh node (the ADR-0062 staleness discipline, per
+    /// item).
+    fn repull_arm(
+        &self,
+        store: &proc_macro2::TokenStream,
+        refs: &proc_macro2::TokenStream,
+        idx: &proc_macro2::TokenStream,
+    ) -> proc_macro2::TokenStream {
+        let read = branch_fill_read_expr_from(&quote!(c.frag), &self.path, self.outlet_slot);
+        let slot = self.slot;
+        quote! {
+            if let ::core::option::Option::Some(c) = #store[#idx].as_ref() {
+                if let ::core::option::Option::Some(n) =
+                    #read.and_then(|f| f.captured_ref(#slot))
+                {
+                    #refs[#idx] = ::core::option::Option::Some(n);
+                }
+            }
         }
     }
 }
@@ -5173,6 +5353,32 @@ fn for_subtree_ids(module: &ViewModule) -> HashSet<u32> {
     seen
 }
 
+/// Whether the For whose body is `body` is reconciled by its owner's own
+/// generated code (ADR-0064): the For dynamic's HOST fragment sits outside
+/// every For subtree, so the body's uses ride the M13/M8 reconciles
+/// (`emit_list_method` / `emit_list_method_composed` — `self` or `&mut`
+/// store params the mirrors address). A For hosted INSIDE another For's
+/// subtree (a nested list) reconciles through the item replay
+/// (`emit_item_nested_list_arm`), which has no component store to mirror —
+/// its body's uses keep the item-slot denial.
+fn for_body_host_is_self_reconciled(
+    module: &ViewModule,
+    body: FragmentId,
+    under_for: &HashSet<u32>,
+) -> bool {
+    module
+        .fragments
+        .iter()
+        .enumerate()
+        .flat_map(|(fi, f)| {
+            f.dynamics.iter().filter_map(move |d| match &d.kind {
+                DynamicKind::For(fo) if fo.body == body => Some(FragmentId::new(fi as u32)),
+                _ => None,
+            })
+        })
+        .all(|host| !under_for.contains(&host.get()))
+}
+
 /// The innermost content field of a ctx chain (M10): the use-site child
 /// field a content-rooted branch belongs to (`Some` only under a
 /// `Ctx::Fill`; `Ctx::Fallback` addresses `self.frag`, so child-side
@@ -5565,6 +5771,7 @@ fn emit_list_method(
     body_info: &FragInfo,
     prefix: &str,
     uses: &[BodyUse],
+    item_refs: &[ItemRefPull],
 ) -> Result<Vec<proc_macro2::TokenStream>, CodegenError> {
     let src = gen_expr(module, for_ir.source)?;
     let item_ty_lit: syn::Type = syn::parse_str(&ty_name(item_ty)).expect("valid item type");
@@ -5608,7 +5815,13 @@ fn emit_list_method(
     // item's component holes); inserts build + attach + store AFTER the
     // item mounts (the hole exists only then); moves reposition the same
     // instance (no rebuild — per-item identity survives reorders).
-    let remove_mirrors: Vec<proc_macro2::TokenStream> = uses
+    // ADR-0064 (the item-slot receiver): the per-item ref fields mirror the
+    // SAME plan ops the M13 stores ride — insert sizes the slot and pulls
+    // through the fresh instance's fill container (the build's branch mount
+    // already ran the registered callback, so the mirror is recorded), move
+    // repositions with the instance (the capture rides the instance's own
+    // fragment), remove drops the entry with the item.
+    let mut remove_mirrors: Vec<proc_macro2::TokenStream> = uses
         .iter()
         .map(|u| {
             let field = syn::Ident::new(&u.field, Span::call_site());
@@ -5619,7 +5832,14 @@ fn emit_list_method(
             }
         })
         .collect();
-    let move_mirrors: Vec<proc_macro2::TokenStream> = uses
+    for r in item_refs {
+        let fname = &r.fname;
+        remove_mirrors.push(ItemRefPull::remove_mirror(
+            &quote!(self.#fname),
+            &quote!(index),
+        ));
+    }
+    let mut move_mirrors: Vec<proc_macro2::TokenStream> = uses
         .iter()
         .map(|u| {
             let field = syn::Ident::new(&u.field, Span::call_site());
@@ -5629,7 +5849,15 @@ fn emit_list_method(
             }
         })
         .collect();
-    let insert_mirrors: Vec<proc_macro2::TokenStream> = uses
+    for r in item_refs {
+        let fname = &r.fname;
+        move_mirrors.push(ItemRefPull::move_mirror(
+            &quote!(self.#fname),
+            &quote!(from),
+            &quote!(to),
+        ));
+    }
+    let mut insert_mirrors: Vec<proc_macro2::TokenStream> = uses
         .iter()
         .map(|u| {
             let field = syn::Ident::new(&u.field, Span::call_site());
@@ -5659,6 +5887,15 @@ fn emit_list_method(
             }
         })
         .collect();
+    for r in item_refs {
+        let field = syn::Ident::new(&r.field, Span::call_site());
+        let fname = &r.fname;
+        insert_mirrors.push(r.insert_mirror(
+            &quote!(self.#field),
+            &quote!(self.#fname),
+            &quote!(index),
+        ));
+    }
     // The per-item replay arms: after the bind replay, each use's children
     // fn sets the instance's props for THIS item and flushes the child.
     let replay_arms: Vec<proc_macro2::TokenStream> = uses
@@ -5677,7 +5914,19 @@ fn emit_list_method(
             }
         })
         .collect();
-    let unkeyed_insert_mirrors: Vec<proc_macro2::TokenStream> = uses
+    // ADR-0064: the replay's re-pull arms — the per-item delivery moment.
+    // After the children fn flushed the child (a child-driven branch cycle
+    // re-recorded the capture on the fresh skeleton), the parent's own pull
+    // lands the fresh node (the ADR-0062 staleness discipline, per item).
+    let ref_repull_arms: Vec<proc_macro2::TokenStream> = item_refs
+        .iter()
+        .map(|r| {
+            let field = syn::Ident::new(&r.field, Span::call_site());
+            let fname = &r.fname;
+            r.repull_arm(&quote!(self.#field), &quote!(self.#fname), &quote!(i))
+        })
+        .collect();
+    let mut unkeyed_insert_mirrors: Vec<proc_macro2::TokenStream> = uses
         .iter()
         .map(|u| {
             let field = syn::Ident::new(&u.field, Span::call_site());
@@ -5707,7 +5956,16 @@ fn emit_list_method(
             }
         })
         .collect();
-    let unkeyed_remove_mirrors: Vec<proc_macro2::TokenStream> = uses
+    for r in item_refs {
+        let field = syn::Ident::new(&r.field, Span::call_site());
+        let fname = &r.fname;
+        unkeyed_insert_mirrors.push(r.insert_mirror(
+            &quote!(self.#field),
+            &quote!(self.#fname),
+            &quote!(i),
+        ));
+    }
+    let mut unkeyed_remove_mirrors: Vec<proc_macro2::TokenStream> = uses
         .iter()
         .map(|u| {
             let field = syn::Ident::new(&u.field, Span::call_site());
@@ -5718,6 +5976,10 @@ fn emit_list_method(
             }
         })
         .collect();
+    for r in item_refs {
+        let fname = &r.fname;
+        unkeyed_remove_mirrors.push(ItemRefPull::remove_mirror(&quote!(self.#fname), &quote!(i)));
+    }
     let keyed_event_attaches =
         item_event_attaches(module, for_ir, &quote!(self.frag), &quote!(index));
     let unkeyed_event_attaches =
@@ -5821,6 +6083,7 @@ fn emit_list_method(
                         #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)*);
                     }
                     #(#replay_arms)*
+                    #(#ref_repull_arms)*
                 }
             }
         }
@@ -5847,6 +6110,7 @@ fn emit_list_method(
                         #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)*);
                     }
                     #(#replay_arms)*
+                    #(#ref_repull_arms)*
                 }
             }
         }
@@ -5874,6 +6138,7 @@ fn emit_list_method_composed(
     body_info: &FragInfo,
     prefix: &str,
     uses: &[BodyUse],
+    item_refs: &[ItemRefPull],
 ) -> Result<Vec<proc_macro2::TokenStream>, CodegenError> {
     let item_ty_lit: syn::Type = syn::parse_str(&ty_name(item_ty)).expect("valid item type");
     let body_tpl = tpl_ident(prefix, body_info.template_id);
@@ -5927,7 +6192,21 @@ fn emit_list_method_composed(
             }
         })
         .collect();
-    let remove_mirrors: Vec<proc_macro2::TokenStream> = uses
+    // ADR-0064: the per-item ref fields ride the call as `&mut Vec` params
+    // (the associated fn takes no `self`, so the owner's ref stores thread
+    // through like the M13 instance stores and the M27 leg trackers).
+    let ref_params: Vec<proc_macro2::TokenStream> = item_refs
+        .iter()
+        .map(|r| {
+            let fname = &r.fname;
+            quote! {
+                #fname: &mut ::alloc::vec::Vec<
+                    ::core::option::Option<::lig_runtime::NodeId>,
+                >
+            }
+        })
+        .collect();
+    let mut remove_mirrors: Vec<proc_macro2::TokenStream> = uses
         .iter()
         .map(|u| {
             let field = syn::Ident::new(&u.field, Span::call_site());
@@ -5938,7 +6217,11 @@ fn emit_list_method_composed(
             }
         })
         .collect();
-    let move_mirrors: Vec<proc_macro2::TokenStream> = uses
+    for r in item_refs {
+        let fname = &r.fname;
+        remove_mirrors.push(ItemRefPull::remove_mirror(&quote!(#fname), &quote!(index)));
+    }
+    let mut move_mirrors: Vec<proc_macro2::TokenStream> = uses
         .iter()
         .map(|u| {
             let field = syn::Ident::new(&u.field, Span::call_site());
@@ -5948,7 +6231,15 @@ fn emit_list_method_composed(
             }
         })
         .collect();
-    let insert_mirrors: Vec<proc_macro2::TokenStream> = uses
+    for r in item_refs {
+        let fname = &r.fname;
+        move_mirrors.push(ItemRefPull::move_mirror(
+            &quote!(#fname),
+            &quote!(from),
+            &quote!(to),
+        ));
+    }
+    let mut insert_mirrors: Vec<proc_macro2::TokenStream> = uses
         .iter()
         .map(|u| {
             let field = syn::Ident::new(&u.field, Span::call_site());
@@ -5978,6 +6269,11 @@ fn emit_list_method_composed(
             }
         })
         .collect();
+    for r in item_refs {
+        let field = syn::Ident::new(&r.field, Span::call_site());
+        let fname = &r.fname;
+        insert_mirrors.push(r.insert_mirror(&quote!(#field), &quote!(#fname), &quote!(index)));
+    }
     let replay_arms: Vec<proc_macro2::TokenStream> = uses
         .iter()
         .filter(|u| !u.ir.props.is_empty())
@@ -5994,7 +6290,17 @@ fn emit_list_method_composed(
             }
         })
         .collect();
-    let unkeyed_insert_mirrors: Vec<proc_macro2::TokenStream> = uses
+    // ADR-0064: the replay's re-pull arms ride the composed reconcile too —
+    // the delivery moment per item, through the same param the mirrors write.
+    let ref_repull_arms: Vec<proc_macro2::TokenStream> = item_refs
+        .iter()
+        .map(|r| {
+            let field = syn::Ident::new(&r.field, Span::call_site());
+            let fname = &r.fname;
+            r.repull_arm(&quote!(#field), &quote!(#fname), &quote!(i))
+        })
+        .collect();
+    let mut unkeyed_insert_mirrors: Vec<proc_macro2::TokenStream> = uses
         .iter()
         .map(|u| {
             let field = syn::Ident::new(&u.field, Span::call_site());
@@ -6024,7 +6330,12 @@ fn emit_list_method_composed(
             }
         })
         .collect();
-    let unkeyed_remove_mirrors: Vec<proc_macro2::TokenStream> = uses
+    for r in item_refs {
+        let field = syn::Ident::new(&r.field, Span::call_site());
+        let fname = &r.fname;
+        unkeyed_insert_mirrors.push(r.insert_mirror(&quote!(#field), &quote!(#fname), &quote!(i)));
+    }
+    let mut unkeyed_remove_mirrors: Vec<proc_macro2::TokenStream> = uses
         .iter()
         .map(|u| {
             let field = syn::Ident::new(&u.field, Span::call_site());
@@ -6035,6 +6346,10 @@ fn emit_list_method_composed(
             }
         })
         .collect();
+    for r in item_refs {
+        let fname = &r.fname;
+        unkeyed_remove_mirrors.push(ItemRefPull::remove_mirror(&quote!(#fname), &quote!(i)));
+    }
     let keyed_event_attaches = item_event_attaches(module, for_ir, &quote!(recv), &quote!(index));
     let unkeyed_event_attaches = item_event_attaches(module, for_ir, &quote!(recv), &quote!(i));
     // M27: the per-item leg trackers ride the call as `&mut Vec<u8>` params
@@ -6121,6 +6436,7 @@ fn emit_list_method_composed(
                 items: ::alloc::vec::Vec<#item_ty_lit>,
                 #(#read_params,)*
                 #(#inst_params,)*
+                #(#ref_params,)*
                 #(#legs_params,)*
             ) {
                 let old_len = recv.list_len(slot);
@@ -6166,6 +6482,7 @@ fn emit_list_method_composed(
                         #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)*);
                     }
                     #(#replay_arms)*
+                    #(#ref_repull_arms)*
                 }
             }
         }
@@ -6178,6 +6495,7 @@ fn emit_list_method_composed(
                 items: ::alloc::vec::Vec<#item_ty_lit>,
                 #(#read_params,)*
                 #(#inst_params,)*
+                #(#ref_params,)*
                 #(#legs_params,)*
             ) {
                 let old = recv.list_len(slot);
@@ -6198,6 +6516,7 @@ fn emit_list_method_composed(
                         #apply(f, h, it.clone(), i as i64, #(#read_args,)* #(#legs_args,)*);
                     }
                     #(#replay_arms)*
+                    #(#ref_repull_arms)*
                 }
             }
         }
