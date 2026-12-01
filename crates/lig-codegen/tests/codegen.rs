@@ -1167,45 +1167,188 @@ export function Panel({ flag }) {
 }
 
 #[test]
-fn ref_on_a_per_item_use_branch_fill_stays_denied() {
-    // The boundary that does NOT move (ADR-0063): a use on a list body (and
-    // any per-item shape — a branch-in-item leg included) mounts per item;
-    // the per-item instances a single-field pull cannot address need the
-    // per-item parent-state protocol, which stays unstarted (the M13 store
-    // holds no ref contract). The branch-leg shape now compiles through the
-    // mounting arm's leg walk
-    // (`branch_leg_use_branch_fill_ref_compiles_and_pulls_per_mount`).
+fn item_slot_use_branch_fill_ref_compiles_and_pulls_per_item() {
+    // The item-slot receiver of the parent-state channel (ADR-0064 — the
+    // M49 report's carried bullet, quoted: "The item-slot half of the
+    // protocol (refs in a list-body use's branch-fill, a branch-in-item
+    // leg's, or a deeper item subtree's) keeps the precise denial — the
+    // per-item parent-state protocol stays unstarted"). The LIST-BODY half
+    // lifts: the fill compiles, the callback records the mounted hole per
+    // item, the parent declares the PER-ITEM ref field (the M13 store's ref
+    // contract — a `Vec` mirroring the instance store, keyed per use site),
+    // the reconcile's insert arm pulls through the fresh instance's fill
+    // container, the move arm repositions with the instance, the remove arm
+    // drops the entry with the item, and the replay re-pulls per reconcile.
+    // One mechanism per milestone (the M27→M28→M30 recipe): the
+    // branch-in-item leg's and deeper item subtree's halves keep their own
+    // precise denial
+    // (`ref_on_a_deeper_item_subtree_fill_stays_denied` — the branch-in-item
+    // leg's component uses stay denied at the frontends, so the codegen
+    // backstop's message names both shapes).
+    let src = r#"import { For } from "solid-js";
+export function App() {
+  let mark;
+  const [rows, setRows] = createSignal(["alpha", "beta"]);
+  return (
+    <main>
+      <For each={rows()} key={(_row) => 0}>
+        {(_row) => <Panel body={<b ref={mark}>hit</b>} />}
+      </For>
+    </main>
+  );
+}
+
+export function Panel() {
+  const [on, setOn] = createSignal(true);
+  return (
+    <Show when={on()}>
+      <section>
+        <Slot name="body"><em>fallback</em></Slot>
+      </section>
+    </Show>
+  );
+}
+"#;
+    let module = lig_parse_solid::lower_module(src, "branchfill_ref_itemslot.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
+    assert!(
+        text.contains(".capture_ref("),
+        "the callback records the mounted hole on the fill fragment: {text}"
+    );
+    assert!(
+        text.contains("pub ref_mark_f"),
+        "the parent declares the per-item ref field keyed per use site: {text}"
+    );
+    assert!(
+        text.contains("::core::option::Option<::lig_runtime::NodeId>"),
+        "the per-item ref field is a Vec mirroring the M13 instance store: {text}"
+    );
+    assert!(
+        text.contains(".captured_ref("),
+        "the reconcile's pull resolves the capture through the item's fill container: {text}"
+    );
+    assert!(
+        text.contains(".panel[index]"),
+        "the insert arm's pull guards on the fresh item instance: {text}"
+    );
+    assert!(
+        text.contains(".captured_ref(0usize)"),
+        "the pull resolves the walk-derived capture slot: {text}"
+    );
+    assert!(
+        text.contains("ref_mark_f1_d0[index]"),
+        "the pull writes the per-item ref field's slot: {text}"
+    );
+}
+
+#[test]
+fn composed_item_slot_use_branch_fill_ref_compiles() {
+    // The item-slot receiver covers the COMPOSED list too (the M8 shape —
+    // a For on a mounted branch or slot content): the associated reconcile
+    // takes no `self`, so the per-item ref fields ride the call as `&mut`
+    // parameters (the M13 instance-store plumbing, the M27 leg-tracker
+    // precedent). The M48-era pin for this shape
+    // (`ref_on_a_per_item_use_branch_fill_stays_denied`) flips with the
+    // boundary.
     let src = r#"import { Show, For } from "solid-js";
 export function App() {
-  let box;
+  let mark;
   const [on, setOn] = createSignal(true);
   const [rows, setRows] = createSignal(["a"]);
   return (
     <Show when={on()}>
       <For each={rows()}>
         {(_row) => (
-          <Panel flag={on()} header={<b ref={box}>hit</b>} />
+          <Panel body={<b ref={mark}>hit</b>} />
         )}
       </For>
     </Show>
   );
 }
 
-export function Panel({ flag }) {
+export function Panel() {
+  const [on, setOn] = createSignal(true);
   return (
-    <Show when={flag()}>
-      <Slot name="header"><em>fallback</em></Slot>
+    <Show when={on()}>
+      <section>
+        <Slot name="body"><em>fallback</em></Slot>
+      </section>
     </Show>
   );
 }
 "#;
-    let module = lig_parse_solid::lower_module(src, "branchfill_ref_peritem.tsx").expect("lower");
-    let err = lig_codegen::generate_module(&module)
-        .expect_err("a ref on a per-item use's branch-fill keeps the precise denial");
+    let module =
+        lig_parse_solid::lower_module(src, "branchfill_ref_itemslot_composed.tsx").expect("lower");
+    let text = lig_codegen::generate_module(&module).expect("codegen").text;
     assert!(
-        err.to_string()
-            .contains("a ref inside a per-item use's branch-fill keeps the precise denial"),
-        "the precise reason names the per-item boundary: {err}"
+        text.contains("pub ref_mark_f"),
+        "the parent declares the per-item ref field keyed per use site: {text}"
+    );
+    assert!(
+        text.contains(".captured_ref("),
+        "the composed reconcile's pull resolves the capture per item: {text}"
+    );
+    assert!(
+        text.contains("&mut ::alloc::vec::Vec<"),
+        "the composed reconcile takes the ref fields as `&mut` params (the M13 store \
+         plumbing): {text}"
+    );
+    assert!(
+        text.contains("ref_mark_f2_d0"),
+        "the composed reconcile names the per-item ref param (the M13 store plumbing): \
+         {text}"
+    );
+}
+
+#[test]
+fn ref_on_a_deeper_item_subtree_fill_stays_denied() {
+    // The boundary that does NOT move (ADR-0064, one mechanism per
+    // milestone — the M27→M28→M30 recipe): a use on a DEEPER item subtree —
+    // a nested list's body — mounts per item × per item, and the nested
+    // list's reconcile rides the item replay (no per-item component store
+    // exists there to mirror). A use on a branch-in-item leg is denied at
+    // the frontends (the component uses themselves are not admitted), so
+    // the codegen backstop's message names both remaining shapes. The
+    // direct list-body shape now compiles
+    // (`item_slot_use_branch_fill_ref_compiles_and_pulls_per_item`).
+    let src = r#"import { For } from "solid-js";
+export function App() {
+  let box;
+  const [rows, setRows] = createSignal([["a"]]);
+  return (
+    <main>
+      <For each={rows()} key={(g) => g.length}>
+        {(g) => (
+          <For each={g} key={(_n) => 0}>
+            {(_n) => <Panel body={<b ref={box}>hit</b>} />}
+          </For>
+        )}
+      </For>
+    </main>
+  );
+}
+
+export function Panel() {
+  const [on, setOn] = createSignal(true);
+  return (
+    <Show when={on()}>
+      <section>
+        <Slot name="body"><em>fallback</em></Slot>
+      </section>
+    </Show>
+  );
+}
+"#;
+    let module =
+        lig_parse_solid::lower_module(src, "branchfill_ref_deeperitem.tsx").expect("lower");
+    let err = lig_codegen::generate_module(&module)
+        .expect_err("a ref on a deeper item subtree's branch-fill keeps the precise denial");
+    assert!(
+        err.to_string().contains(
+            "a ref inside a deeper item subtree's (or a branch-in-item leg's) branch-fill \
+             keeps the precise denial",
+        ),
+        "the precise reason names the deeper per-item boundary: {err}"
     );
 }
 
