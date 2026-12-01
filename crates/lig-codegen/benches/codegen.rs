@@ -544,6 +544,18 @@ fn bench_codegen_item_fill_ref(c: &mut Criterion) {
     });
 }
 
+fn bench_codegen_nested_item_fill_ref(c: &mut Criterion) {
+    let src = include_str!("../../../fixtures/conformance/nested-item-fill-ref/input.solid.tsx");
+    let module =
+        lig_parse_solid::lower_module(src, "nested-item-fill-ref.tsx").expect("fixture lowers");
+    c.bench_function("codegen/nested-item-fill-ref", |b| {
+        b.iter(|| {
+            black_box(lig_codegen::generate_module(black_box(&module)))
+                .expect("nested-item-fill-ref codegens");
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_codegen,
@@ -581,6 +593,7 @@ criterion_group!(
     bench_codegen_branch_fill_html,
     bench_codegen_branch_fill_ref,
     bench_codegen_branch_leg_fill_ref,
-    bench_codegen_item_fill_ref
+    bench_codegen_item_fill_ref,
+    bench_codegen_nested_item_fill_ref
 );
 criterion_main!(benches);
