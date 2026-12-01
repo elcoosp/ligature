@@ -17,8 +17,9 @@
 //! denial). Re-delivery re-applies through the outlet's value tick without a
 //! branch flip, and a child-driven branch cycle remounts the skeleton with
 //! the CURRENT mirrors synchronously. The REF half of the carried bullet
-//! keeps its denial (the callback still cannot capture parent state,
-//! ADR-0024 §4). Pre-M47 the shape denied with one precise reason
+//! rode its own lift one milestone later (ADR-0062 —
+//! `cargo run -p compile-clean --example branch_fill_ref` walks the
+//! parent-state channel). Pre-M47 the shape denied with one precise reason
 //! (fail-closed — the M2 rule).
 //!
 //! Run without touching `dist/`:
