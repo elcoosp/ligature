@@ -403,6 +403,7 @@ bodies admit: M15 through M46).
 | M52       | The branch-in-item component lift (per-item × per-mount instance stores through the item replay's branch arm) | [report](docs/m52/REPORT.md) |
 | M53       | The branch-in-item leg's fill-ref receiver (a ref in a leg use's branch-fill pulled per item × per mount through the item replay's branch arm and the keyed plan's no-pull mirrors) | [report](docs/m53/REPORT.md) |
 | M54       | The branch-in-item leg's fill-ref receiver on a COMPOSED list body (a ref in a leg use's branch-fill on a list-in-branch body pulled per item × per mount through the composed reconcile's `&mut Vec` ref param, the keyed plan's no-pull mirrors, and the shared `apply_item_f` flip arm) | [report](docs/m54/REPORT.md) |
+| M55       | The branch-in-item slot outlet (a `<Slot>` on a For body's branch leg mounting its own fallback onto the leg fragment per item × per mount through the flip's `branch_slot_build` helper, the replay's `branch_slot_replay`, and the branch unmount's teardown recursion) | [report](docs/m55/REPORT.md) |
 
 M0–M11 (the frontends, IR, admission, codegen, runtime, slots and branch assembly) are covered
 by the reports below and the [composition table](#what-composes).
