@@ -639,13 +639,18 @@ export function Inner({ items }) {
     );
 }
 
-/// The M14 boundary (Solid leg): an outlet inside a BRANCH hanging on a
-/// list body keeps the sticky `in_for` denial — per-item slot assembly
-/// covers the DIRECT item-body outlet; branch-in-item slot composition is
-/// the follow-up.
+/// The M55 lift (Solid leg): an outlet inside a BRANCH hanging on a list
+/// body admits — the slot-outlet follow-up every milestone report since M10
+/// named (M14: "Outlets inside list-item BRANCHES stay denied … per-item ×
+/// per-mount composition is the follow-up"; M52/M53/M54 carried "Branch-in-
+/// item slot composition keeps the sticky `LIG-E001` denial — the
+/// slot-outlet follow-up is its own mechanism"). The `own_tree_contract`'s
+/// `(Slot, in_for, item_branch)` arm lifts: the outlet lowers onto the leg
+/// fragment with its own fallback, ready for the per-item × per-mount slot
+/// assembly the codegen mounts at the flip.
 #[test]
-fn own_tree_item_branches_still_deny_outlets() {
-    let src = r#"import { For } from "solid-js";
+fn own_tree_item_branches_admit_outlets() {
+    let src = r#"import { For, Show } from "solid-js";
 export function Inner({ items }) {
   return (
     <ul>
@@ -660,19 +665,25 @@ export function Inner({ items }) {
   );
 }
 "#;
-    match lig_parse_solid::lower_module(src, "branch_outlet_list.tsx") {
-        Ok(_) => panic!("outlet in a list-item branch: expected LIG-E001, got success"),
-        Err(diags) => {
-            assert!(
-                diags.iter().any(|d| d.code == "LIG-E001"),
-                "the sticky in-for contract fires: {diags:?}"
-            );
-            assert!(
-                diags.iter().any(|d| d.message.contains("branch")),
-                "the branch-in-item reason: {diags:?}"
-            );
-        }
-    }
+    let m = lig_parse_solid::lower_module(src, "branch_outlet_list.tsx").unwrap_or_else(|diags| {
+        panic!("outlet in a list-item branch: expected admission, got {diags:?}")
+    });
+    let v = lig_ir::validate::validate(&m);
+    assert!(v.is_empty(), "invariants must hold: {v:?}");
+    // The outlet rides the leg fragment (the Show's then-leg), not the item
+    // body — the per-item × per-mount assembly owns it from there.
+    assert!(
+        m.fragments
+            .iter()
+            .any(|f| f.dynamics.iter().any(|d| matches!(
+                &d.kind,
+                lig_ir::DynamicKind::Slot {
+                    fallback: Some(_),
+                    ..
+                }
+            ))),
+        "the leg fragment carries the outlet with its fallback"
+    );
 }
 
 /// The M18 lift (Solid leg): a COMPOSED CONTENT list body — a `For` hanging
